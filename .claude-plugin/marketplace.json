@@ -1,7 +1,8 @@
 {
-  "name": "model-router-local",
-  "owner": { "name": "local" },
+  "name": "claude-model-router",
+  "owner": { "name": "Nikish Subedi", "url": "https://github.com/nikishsubedi" },
+  "description": "model-router: picks Haiku, Sonnet or Opus for Claude Code subagents and the main session, using local rules.",
   "plugins": [
-    { "name": "model-router", "source": "./", "description": "Routes Claude Code subagents to the cheapest model that fits the task." }
+    { "name": "model-router", "source": "./", "description": "Routes Claude Code subagents, and optionally the main session, to the cheapest model that fits the task." }
   ]
 }

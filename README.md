@@ -4,14 +4,21 @@ A Claude Code plugin that picks Haiku, Sonnet or Opus for each subagent and, if 
 
 ## Install
 
-Unzip it somewhere permanent, then:
+At the prompt of a Claude Code terminal session:
 
-```bash
-claude plugin marketplace add /path/to/model-router
-claude plugin install model-router@model-router-local
+```
+/plugin install model-router --marketplace nikishsubedi/claude-model-router
 ```
 
-Restart Claude Code. To remove it: `claude plugin uninstall model-router@model-router-local`.
+Answer `y` to add the marketplace, then pick a scope. From a shell instead:
+
+```bash
+claude plugin install model-router --marketplace nikishsubedi/claude-model-router
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `nikishsubedi/claude-model-router`, then Add plugin.
+
+To remove it: `claude plugin uninstall model-router`.
 
 ## Main session
 
@@ -102,3 +109,7 @@ claude plugin validate .
 ```
 
 `src/classify.mjs` has no dependencies or I/O, so another tool can import `classify(text)` directly.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

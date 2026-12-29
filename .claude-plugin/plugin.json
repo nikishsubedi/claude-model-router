@@ -2,5 +2,10 @@
   "name": "model-router",
   "version": "0.2.0",
   "description": "Routes Claude Code subagents, and optionally the main session, to Haiku, Sonnet or Opus using local rules. No extra API calls.",
+  "author": { "name": "Nikish Subedi", "url": "https://github.com/nikishsubedi" },
+  "homepage": "https://github.com/nikishsubedi/claude-model-router",
+  "repository": "https://github.com/nikishsubedi/claude-model-router",
+  "license": "MIT",
+  "keywords": ["model", "routing", "haiku", "sonnet", "opus", "cost"],
   "types": "./types/index.d.ts"
 }
