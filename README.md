@@ -20,6 +20,15 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 
 To remove it: `claude plugin uninstall model-router`.
 
+### What the install review shows
+
+Claude Code lists what a plugin can do when you install it. For this one:
+
+- **"stats" runs a node command.** Only `node <plugin>/src/stats.mjs`, and only when you type `/model-router:stats`. Claude can't call it on its own.
+- **A hook can rewrite every Agent call.** It sets the subagent's model and adds the escalation note. It never approves anything, so your permission settings still apply.
+- **A hook reads every prompt you send.** It classifies the prompt on your machine. The text is never stored, logged or sent anywhere.
+- **"Hook tool.check (couldn't be checked, so it may approve or rewrite)".** Claude Code's install review doesn't read hooks modules yet, so it shows this for any plugin that has one. It even appears for a module that does nothing. This plugin's module (`hooks/register.ts`) hooks only `prompt.submit` and `turn.step`, and never checks, approves or rewrites a tool call. `claude plugin validate` reads the module and lists exactly what it hooks and calls.
+
 ## Main session
 
 The main session usually uses most of your tokens. The router can pick its model for each turn, from the prompt you type. It ships in **shadow mode**: it logs what it would pick and changes nothing. To let it switch models, put this in `~/.claude/model-router/policy.json`:
