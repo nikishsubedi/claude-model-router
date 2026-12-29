@@ -8,7 +8,7 @@ const POLICY = {
   mode: 'on',
   models: { simple: 'haiku', standard: 'sonnet', complex: 'opus' },
   minConfidence: 0.6,
-  mainSession: { mode: 'on', downAfter: 3, downLimits: { simple: 90000, standard: 40000 } },
+  mainSession: { mode: 'on', downAfter: 3, downLimits: { simple: 90000, standard: 120000 }, downHeadroom: 20000 },
 };
 const SIMPLE = 'Find where VAT is calculated';
 const STANDARD = 'Implement the CSV export';

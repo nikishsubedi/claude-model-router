@@ -32,8 +32,10 @@ export function decide(state, c, { baseModel, contextTokens, policy }) {
   const ms = policy.mainSession ?? {};
   const limits = ms.downLimits ?? {};
   const downAfter = ms.downAfter ?? 3;
+  const headroom = ms.downHeadroom ?? 0;
   const ctx = Number.isFinite(contextTokens) ? contextTokens : null;
-  const over = (tier) => ctx === null || ctx > (limits[tier] ?? 0);
+  // Moving down needs room to spare under the target's limit, so it isn't left again a turn later.
+  const tooBigToMoveDown = (tier) => ctx === null || ctx > (limits[tier] ?? 0) - headroom;
 
   const baseTier = tierOf(baseModel, policy.models);
   if (!baseTier) return { state: null, tier: null, model: null, routed: false, reason: 'unknown base model' };
@@ -64,7 +66,7 @@ export function decide(state, c, { baseModel, contextTokens, policy }) {
     if (streak.length < downAfter) reasons.push(`hold: ${streak.length} of ${downAfter} smaller prompts`);
     else {
       const target = streak.reduce((a, b) => (rank(b) > rank(a) ? b : a));
-      if (over(target)) reasons.push('hold: context too large to move down');
+      if (tooBigToMoveDown(target)) reasons.push('hold: context too large to move down');
       else { tier = target; streak = []; reasons.push(`down after ${downAfter}`); }
     }
   }

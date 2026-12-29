@@ -67,11 +67,38 @@ test('an unclear prompt neither adds to nor resets the run', () => {
   assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, 'yes', 'yes', SIMPLE])), [null, null, null, null]);
 });
 
-test('moving down respects each target tier\'s context limit', () => {
-  // standard: 40,000. simple: 90,000.
-  assert.deepEqual(models(turns('claude-opus-5-5', [STANDARD, STANDARD, STANDARD], { ctx: 50000 })), [null, null, null]);
-  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE], { ctx: 50000 })), [null, null, 'haiku']);
-  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE], { ctx: 95000 })), [null, null, null]);
+test('moving down respects each target tier\'s limit less the headroom', () => {
+  // Sonnet: 120,000 limit - 20,000 headroom = 100,000. Haiku: 90,000 - 20,000 = 70,000.
+  const three = (p, ctx, base = 'claude-opus-5-5') => models(turns(base, [p, p, p], { ctx }));
+  assert.deepEqual(three(STANDARD, 100000), [null, null, 'sonnet']);
+  assert.deepEqual(three(STANDARD, 100001), [null, null, null]);
+  assert.deepEqual(three(SIMPLE, 70000), [null, null, 'haiku']);
+  assert.deepEqual(three(SIMPLE, 70001), [null, null, null]);
+  assert.deepEqual(three(SIMPLE, 95000), [null, null, null]);
+});
+
+test('the VS Code case: no one-turn Haiku stint at 87,000 tokens', () => {
+  // Seen in a real session: down to Haiku at 87,376, then forced back at 90,394.
+  const ctx = [1000, 82359, 87376, 90394];
+  const rs = turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE, SIMPLE], { ctx: (i) => ctx[i] });
+  assert.deepEqual(models(rs), [null, null, null, null]);
+  assert.match(rs[2].reason, /context too large to move down/);
+});
+
+test('Sonnet now takes the middle of a long session from Opus', () => {
+  const rs = turns('claude-opus-5-5', [STANDARD, STANDARD, STANDARD], { ctx: 90000 });
+  assert.deepEqual(models(rs), [null, null, 'sonnet']);
+});
+
+test('headroom 0 moves down right up to the limit', () => {
+  const policy = merge(POLICY, { mainSession: { downHeadroom: 0 } });
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE], { ctx: 90000, policy })), [null, null, 'haiku']);
+});
+
+test('the leave-Haiku limit is not affected by the headroom', () => {
+  // Already on Haiku at 80,000 (inside the 20,000 headroom): it stays until 90,000 is passed.
+  const rs = turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE, null, null], { ctx: (i) => [1000, 1000, 1000, 80000, 90001][i] });
+  assert.deepEqual(models(rs), [null, null, 'haiku', 'haiku', null]);
 });
 
 test('an unknown context size never moves down', () => {

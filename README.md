@@ -41,7 +41,7 @@ The model you select with `/model` is the baseline. A prompt cache belongs to on
 
 - It picks once per turn, from the prompt that started it, and never switches during a turn.
 - It moves up straight away when a prompt needs a higher tier than the current one.
-- It moves down only after 3 smaller prompts in a row, to the highest of the three, and only while the context is under that tier's limit: 90,000 tokens for Haiku and 40,000 for Sonnet. If it can't read the context size, it doesn't move down.
+- It moves down only after 3 smaller prompts in a row, to the highest of the three, and only with room to spare: the context must be at least 20,000 tokens under that tier's limit. The limits are 90,000 tokens for Haiku and 120,000 for Sonnet, so it moves down to Haiku below 70,000 and to Sonnet below 100,000. Without that margin it could move down only to be forced back a turn later. If it can't read the context size, it doesn't move down.
 - An unclear prompt ("yes", "go on") never moves it down. If the router had moved below your model, an unclear prompt brings it back to your model. An unclear prompt doesn't count towards the 3 in a row, and doesn't break the run either.
 - If the router is on Haiku only because of routing and the context grows past 90,000 tokens, the next turn goes back to your model.
 - When the chosen tier is your model's tier, the request goes out untouched, so a pinned version such as `claude-sonnet-5-5-20261001` is kept.
@@ -86,10 +86,10 @@ Put only the keys you want to change in `~/.claude/model-router/policy.json`:
 Main-session keys, with their defaults:
 
 ```json
-{ "mainSession": { "mode": "shadow", "downAfter": 3, "downLimits": { "simple": 90000, "standard": 40000 } } }
+{ "mainSession": { "mode": "shadow", "downAfter": 3, "downLimits": { "simple": 90000, "standard": 120000 }, "downHeadroom": 20000 } }
 ```
 
-`downAfter` is how many smaller prompts in a row it takes to move down. `downLimits` is the largest context, in tokens, at which it will move down to each tier.
+`downAfter` is how many smaller prompts in a row it takes to move down. `downLimits` is the largest context, in tokens, a tier is used at after moving down. `downHeadroom` is how far under that limit the context must be to move down at all. The Haiku limit also decides when routed Haiku goes back to your model; the headroom doesn't apply to that.
 
 `policy.json` in this folder lists every key. Prices there are Anthropic's list prices as of 29 December 2026.
 
