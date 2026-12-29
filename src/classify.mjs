@@ -1,5 +1,9 @@
 // Pure classification: text in, decision out. No I/O, so other tools can import it.
 
+// Topics that are hard to change but easy to ask about ("what does the locking helper do?").
+const TOPIC_ONLY = new Set(['concurrency', 'architecture', 'security review']);
+const ASKS_FOR_JUDGEMENT = /\b(why|should|design (?:a|an|the)|decide|evaluate|review|audit|plan|investigate|diagnose|debug|look for)\b/i;
+
 export const TIERS = ['simple', 'standard', 'complex'];
 
 const READ_VERBS = /\b(find|locate|list|search|grep|look up|show|read|summari[sz]e|explain|describe|trace|check (?:where|which|if|whether)|identify|where (?:is|are|do|does)|what (?:is|are|does|do)|which files?|how (?:does|do|is|are|many))\b/i;
@@ -13,8 +17,8 @@ const TOLD_TO_WRITE = new RegExp(`(?:^|[.;:,]|\\b(?:and|then|to|please))\\s*${WR
 const MECHANICAL = /\b(typo|spelling|rename|format(?:ting)?|lint|prettier|comment|jsdoc|readme|changelog|docs?|documentation|bump (?:the )?version|unused imports?|log message|copy change)\b/i;
 
 const DEEP = [
-  ['concurrency', /\b(race conditions?|deadlocks?|concurren(?:t|cy)|locking|isolation level|double[- ](?:charge|post|submit)\w*)\b/i],
-  ['unknown cause', /\b(root cause|intermittent(?:ly)?|sometimes|investigate why|flaky|sporadic(?:ally)?|cannot reproduce|can't reproduce|not sure why|(?:no idea|nobody knows|don't know|unclear|figure out|find out) why|drifts?|inconsisten(?:t|cies|cy)|(?:does|do)(?:n't| not) (?:match|tally|reconcile)|memory leak)\b/i],
+  ['concurrency', /\b(race conditions?|deadlocks?|concurren(?:t(?! index)|cy)|locking|isolation level|double[- ](?:charge|post|submit)\w*)\b/i],
+  ['unknown cause', /\b(root cause|intermittent(?:ly)?|investigate why|why [^.?\n]{0,60}sometimes|flaky|sporadic(?:ally)?|cannot reproduce|can't reproduce|not sure why|(?:no idea|nobody knows|don't know|unclear|figure out|find out) why|drifts?|inconsisten(?:t|cies|cy)|(?:does|do)(?:n't| not) (?:match|tally|reconcile)|why do(?:es)? [^.?\n]{0,60} not (?:match|tally|reconcile)|memory leak)\b/i],
   ['architecture', /\b(architect(?:ure|ural)?|system design|design (?:a|an|the|how)|trade-?offs?|rfc|decide between|evaluate (?:options|approaches))\b/i],
   ['security review', /\b(security (?:audit|review|holes?)|threat model|vulnerabilit(?:y|ies)|tenant isolation|cross-tenant|data leaks?)\b/i],
 ];
@@ -34,7 +38,9 @@ export function classify(text, { agentType } = {}) {
     || (READ_VERBS.test(t) && !WRITE_VERBS.test(t))
     || (OPENS_READ.test(t) && !TOLD_TO_WRITE.test(t));
   const writes = !readOnly && WRITE_VERBS.test(t);
-  const deep = DEEP.filter(([, re]) => re.test(t)).map(([name]) => name);
+  let deep = DEEP.filter(([, re]) => re.test(t)).map(([name]) => name);
+  // A plain lookup about a hard topic is still a lookup.
+  if (readOnly && !ASKS_FOR_JUDGEMENT.test(t) && deep.every((d) => TOPIC_ONLY.has(d))) deep = [];
   const files = new Set(t.match(FILE) || []).size;
   const wide = WIDE.test(t) || files >= 5;
   const risky = RISK.test(t);
@@ -58,8 +64,8 @@ export function classify(text, { agentType } = {}) {
   if (agentType === 'Explore' && tier === 'complex') { tier = 'standard'; reasons.push('search only'); }
 
   let confidence;
-  if (!readOnly && !writes) { confidence = 0.3; reasons.push('no clear action'); }
-  else if (deep.length && score >= 4) confidence = 0.85;
+  if (deep.length && score >= 4) confidence = 0.85; // "design" and "review" are neither read nor write verbs
+  else if (!readOnly && !writes) { confidence = 0.3; reasons.push('no clear action'); }
   else if (score === 0) confidence = 0.9;
   else if (score === 2 || score >= 5) confidence = 0.8;
   else confidence = 0.65; // one point from a boundary

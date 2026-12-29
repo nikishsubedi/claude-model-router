@@ -18,6 +18,12 @@ export const dev = [
   ['complex', 'general-purpose', 'Investigate why the nightly report sometimes comes out empty'],
   ['complex', 'general-purpose', 'Review the auth middleware for security holes'],
   ['standard', 'Explore', 'Look for possible race conditions in stock reservation'],
+  ['simple', 'general-purpose', 'Explain the architecture of this repo'],
+  ['simple', 'general-purpose', 'What does the locking helper do?'],
+  ['standard', 'general-purpose', 'Sometimes the button label is missing, add a default'],
+  ['standard', 'general-purpose', 'Add a concurrent index to orders'],
+  ['complex', 'general-purpose', 'Why do the totals not match the ledger?'],
+  ['complex', 'general-purpose', 'How should we design the retry system?'],
 ];
 export const holdout = [
   ['simple', 'Explore', 'Where is the JWT middleware registered?'],

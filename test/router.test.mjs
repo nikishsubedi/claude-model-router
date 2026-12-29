@@ -21,6 +21,10 @@ const agent = (prompt, extra = {}) => ({ hook_event_name: 'PreToolUse', tool_nam
 
 for (const [tier, agentType, task] of dev) test(`classify ${tier}: ${task}`, () => assert.equal(classify(task, { agentType }).tier, tier));
 
+test('complex design and review work is not marked low confidence', () => {
+  for (const t of ['Design the architecture for multi-tenant reports', 'Review the auth middleware for security holes'])
+    assert.ok(classify(t).confidence >= 0.8, t);
+});
 test('simple, standard and complex tasks get haiku, sonnet and opus', async () => {
   const d = setup();
   for (const [m, p] of [['haiku', 'Find where VAT is calculated'], ['sonnet', 'Implement the CSV export'], ['opus', 'Fix the race condition in reservations']])
