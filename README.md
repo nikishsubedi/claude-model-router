@@ -1,6 +1,6 @@
 # model-router
 
-A Claude Code plugin that picks Haiku, Sonnet or Opus for each subagent. It uses local rules, so it needs no Jev key, no paid API and no extra model call. Needs Node 18 or later. Tested on Claude Code 2.1.358.
+A Claude Code plugin that picks Haiku, Sonnet or Opus for each subagent and, if you turn it on, for the main session. It uses local rules, so it needs no Jev key, no paid API and no extra model call. Needs Node 18 or later. Tested on Claude Code 2.1.358. Main-session routing needs Claude Code 2.1.309 or later.
 
 ## Install
 
@@ -13,9 +13,27 @@ claude plugin install model-router@model-router-local
 
 Restart Claude Code. To remove it: `claude plugin uninstall model-router@model-router-local`.
 
-## Set your main session to Sonnet
+## Main session
 
-A plugin hook cannot change the main session's model, and that session usually uses most of your tokens. The default there is Opus on most plans. Run `/model sonnet`, and the router will tell it to send hard diagnosis and design work to an Opus subagent.
+The main session usually uses most of your tokens. The router can pick its model for each turn, from the prompt you type. It ships in **shadow mode**: it logs what it would pick and changes nothing. To let it switch models, put this in `~/.claude/model-router/policy.json`:
+
+```json
+{ "mainSession": { "mode": "on" } }
+```
+
+The model you select with `/model` is the baseline. A prompt cache belongs to one model, so every switch re-reads the whole context at full price. The rules are built around that:
+
+- It picks once per turn, from the prompt that started it, and never switches during a turn.
+- It moves up straight away when a prompt needs a higher tier than the current one.
+- It moves down only after 3 smaller prompts in a row, to the highest of the three, and only while the context is under that tier's limit: 90,000 tokens for Haiku and 40,000 for Sonnet. If it can't read the context size, it doesn't move down.
+- An unclear prompt ("yes", "go on") never moves it down. If the router had moved below your model, an unclear prompt brings it back to your model. An unclear prompt doesn't count towards the 3 in a row, and doesn't break the run either.
+- If the router is on Haiku only because of routing and the context grows past 90,000 tokens, the next turn goes back to your model.
+- When the chosen tier is your model's tier, the request goes out untouched, so a pinned version such as `claude-sonnet-5-5-20261001` is kept.
+- Slash commands, background-task notifications and messages sent into a running turn are not classified. Those turns keep the current model.
+- A model the policy doesn't name (Fable, for example) is left alone.
+- If a routed request fails, routing stops for the rest of the session, and one line in the transcript says so. Anything else that goes wrong leaves your selected model in place.
+
+Subagents are routed as before. When a prompt looks complex, the router also adds a note telling a smaller main model to hand the hard part to an Opus subagent.
 
 ## What it does
 
@@ -37,9 +55,9 @@ A plugin hook cannot change the main session's model, and that session usually u
 MODEL_ROUTER_MODE=shadow claude
 ```
 
-Shadow mode logs what it would have picked and changes nothing. `off` disables it. Run `/model-router:stats` for runs, blocked rate, time and cost by route.
+Shadow mode logs what it would have picked and changes nothing. `off` disables it. Either one also covers the main session, whatever `mainSession.mode` says. Run `/model-router:stats` for subagent runs, blocked rate, time and cost by route, and for main-session turns by model and how often the model changed between turns.
 
-The log is `~/.claude/model-router/log.jsonl`. It holds a hash of each task, not the text.
+Subagent routes are logged to `~/.claude/model-router/log.jsonl`, with a hash of each task, not the text. Main-session choices go to `~/.claude/model-router/main/<session-id>.jsonl`: the selected and chosen model, the tier, the classifier's reasons and the context size, never the prompt.
 
 ## Configure
 
@@ -49,6 +67,14 @@ Put only the keys you want to change in `~/.claude/model-router/policy.json`:
 { "models": { "complex": "sonnet" }, "routeAgents": ["general-purpose", "Explore", "my-agent"] }
 ```
 
+Main-session keys, with their defaults:
+
+```json
+{ "mainSession": { "mode": "shadow", "downAfter": 3, "downLimits": { "simple": 90000, "standard": 40000 } } }
+```
+
+`downAfter` is how many smaller prompts in a row it takes to move down. `downLimits` is the largest context, in tokens, at which it will move down to each tier.
+
 `policy.json` in this folder lists every key. Prices there are Anthropic's list prices as of 29 December 2026.
 
 ### Optional: ask a local model about unclear tasks
@@ -57,19 +83,22 @@ Put only the keys you want to change in `~/.claude/model-router/policy.json`:
 { "provider": { "type": "ollama", "url": "http://127.0.0.1:11434", "model": "qwen3:4b" } }
 ```
 
-It is asked only when the rules are unsure, and Sonnet is used if it doesn't answer in 2.5 seconds. To use Jev later, add it in `src/provider.mjs`. The Jev API is not free.
+It is asked only when the rules are unsure, and Sonnet is used if it doesn't answer in 2.5 seconds. Only subagent routing asks it: it would add a delay before every main-session turn. To use Jev later, add it in `src/provider.mjs`. The Jev API is not free.
 
 ## Limits
 
 - The rules read English keywords. They will get some tasks wrong. When a route looks wrong, add the task to `test/cases.mjs` and adjust `src/classify.mjs`.
 - The router does not run your build or tests. A subagent that wrongly believes it succeeded will not be escalated.
 - Setting `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` overrides the router.
+- In the main session, the router only sees the prompt that starts a turn. A short reply to a long plan ("ok, do it") is unclear, so the router holds the current model for it.
 
 ## Test
 
 ```bash
-node --test test/*.test.mjs   # rules, hook, failure cases
+node --test test/*.test.mjs   # rules, hook, main-session decisions, stats, failure cases
 node test/holdout.mjs         # first run scored 16 of 18; two rules were fixed after that
+claude plugin test .          # main-session routing through Claude Code's own engine
+claude plugin validate .
 ```
 
 `src/classify.mjs` has no dependencies or I/O, so another tool can import `classify(text)` directly.

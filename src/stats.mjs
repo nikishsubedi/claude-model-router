@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { loadPolicy, logFile } from './config.mjs';
+import path from 'node:path';
+import { dataDir, loadPolicy, logFile } from './config.mjs';
 
 export function costOf(u, prices, as) {
   const name = as ?? Object.keys(prices).find((k) => (u.model ?? '').includes(k));
@@ -28,14 +29,60 @@ export function summarise(entries, prices) {
   return [...rows.values()].sort((a, b) => b.runs - a.runs);
 }
 
+/**
+ * Main-session turns from the per-session logs: turns by selected and chosen model, and how
+ * often the model would change between turns. Each change re-reads the context at full price.
+ */
+export function summariseMain(entries) {
+  const rows = new Map();
+  const sessions = new Map();
+  let turns = 0, switches = 0, disabled = 0;
+  for (const e of entries) {
+    if (e.ev === 'main-disabled') { disabled++; continue; }
+    if (e.ev !== 'main-route') continue;
+    turns++;
+    const prev = sessions.get(e.session);
+    // A change of selected model (/model, a fallback) is the user's, not the router's.
+    if (prev && prev.selected === e.selected && prev.model !== e.model) switches++;
+    sessions.set(e.session, e);
+    const key = `${e.mode === 'shadow' ? '(shadow) ' : ''}${e.selected} -> ${e.model}`;
+    const row = rows.get(key) ?? { route: key, turns: 0 };
+    row.turns++; rows.set(key, row);
+  }
+  return { rows: [...rows.values()].sort((a, b) => b.turns - a.turns), sessions: sessions.size, turns, switches, disabled };
+}
+
+const readJsonl = (f) => {
+  try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); }
+  catch { return []; }
+};
+
+function mainEntries() {
+  const dir = path.join(dataDir(), 'main');
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).sort(); } catch { /* none yet */ }
+  return files.flatMap((f) => readJsonl(path.join(dir, f)));
+}
+
 if (process.argv[1]?.endsWith('stats.mjs')) {
-  let entries = [];
-  try { entries = fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }); } catch { /* no log yet */ }
+  const entries = readJsonl(logFile());
   const rows = summarise(entries, loadPolicy().pricesPerMTok);
+  console.log('## Subagents\n');
   if (!rows.length) console.log('No finished subagent runs logged yet.');
   else {
     console.log('| Route | Runs | Blocked | Avg time | API-price cost | Same tokens on parent model |\n|---|---|---|---|---|---|');
     for (const r of rows) console.log(`| ${r.route} | ${r.runs} | ${r.blocked} (${Math.round(100 * r.blocked / r.runs)}%) | ${(r.ms / r.runs / 1000).toFixed(1)}s | $${r.cost.toFixed(4)} | $${r.atParent.toFixed(4)} |`);
     console.log('\nThe last column reprices the tokens used. It is not measured savings: another model would have used a different number of tokens.');
+  }
+
+  const main = summariseMain(mainEntries());
+  console.log('\n## Main session\n');
+  if (!main.turns) console.log('No main-session turns logged yet.');
+  else {
+    console.log('| Selected -> chosen | Turns |\n|---|---|');
+    for (const r of main.rows) console.log(`| ${r.route} | ${r.turns} |`);
+    console.log(`\n${main.turns} turn${main.turns === 1 ? "" : "s"} in ${main.sessions} session${main.sessions === 1 ? "" : "s"}. Model changes between turns: ${main.switches}; each one rebuilds the prompt cache.`);
+    if (main.disabled) console.log(`Routing was turned off after a failed request in ${main.disabled} session${main.disabled === 1 ? '' : 's'}.`);
+    console.log('"(shadow)" rows are what the router would have picked; those turns ran on the selected model.');
   }
 }

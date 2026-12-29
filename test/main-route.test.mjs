@@ -119,3 +119,33 @@ test('main mode follows mainSession.mode but never exceeds the plugin mode', () 
   assert.equal(m('on', 'off'), 'off');
   assert.equal(m('on', 'bogus'), 'off');
 });
+
+import { summariseMain } from '../src/stats.mjs';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+
+const turn = (session, selected, model, mode = 'on') => ({ ev: 'main-route', session, selected, model, mode });
+
+test('main stats: turns by route, model changes within a session, disabled sessions', () => {
+  const s = summariseMain([
+    turn('a', 'claude-opus-5-5', 'claude-opus-5-5'), turn('a', 'claude-opus-5-5', 'haiku'), turn('a', 'claude-opus-5-5', 'claude-opus-5-5'),
+    turn('a', 'claude-sonnet-5-5', 'claude-sonnet-5-5'), // the user's /model: not counted
+    turn('b', 'claude-sonnet-5-5', 'opus', 'shadow'),     // another session: not a change
+    { ev: 'main-disabled', session: 'a' },
+  ]);
+  assert.equal(s.turns, 5); assert.equal(s.sessions, 2); assert.equal(s.switches, 2); assert.equal(s.disabled, 1);
+  assert.deepEqual(s.rows[0], { route: 'claude-opus-5-5 -> claude-opus-5-5', turns: 2 });
+  assert.ok(s.rows.some((r) => r.route === '(shadow) claude-sonnet-5-5 -> opus'));
+});
+
+test('/stats prints a main-session section from the per-session logs', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'router-stats-'));
+  const run = () => execFileSync('node', [new URL('../src/stats.mjs', import.meta.url).pathname], { env: { ...process.env, MODEL_ROUTER_HOME: home }, encoding: 'utf8' });
+  assert.match(run(), /## Main session\n\nNo main-session turns logged yet\./);
+  fs.mkdirSync(path.join(home, 'main'));
+  fs.writeFileSync(path.join(home, 'main', 's1.jsonl'), [turn('s1', 'claude-sonnet-5-5', 'opus'), turn('s1', 'claude-sonnet-5-5', 'opus')].map((e) => JSON.stringify(e)).join('\n') + '\nnot json\n');
+  const out = run();
+  assert.match(out, /\| claude-sonnet-5-5 -> opus \| 2 \|/);
+  assert.match(out, /2 turns in 1 session\. Model changes between turns: 0/);
+});

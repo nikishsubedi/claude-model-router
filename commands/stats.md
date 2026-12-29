@@ -1,5 +1,5 @@
 ---
-description: Show which models subagents were routed to, blocked runs, and token cost
+description: Show which models subagents and main-session turns were routed to, blocked runs, model changes and token cost
 disable-model-invocation: true
 allowed-tools: Bash(node:*)
 ---
