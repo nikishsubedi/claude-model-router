@@ -8,6 +8,12 @@
     "Plan": { "min": "complex" }
   },
 
+  "mainSession": {
+    "mode": "shadow",
+    "downAfter": 3,
+    "downLimits": { "simple": 90000, "standard": 40000 }
+  },
+
   "minConfidence": 0.6,
   "hintOnComplexPrompt": true,
 

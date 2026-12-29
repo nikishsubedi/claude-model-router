@@ -1,0 +1,77 @@
+// Which model the main session's next turn uses. Pure: state and facts in, choice out.
+//
+// Prompt caches belong to one model, so every switch re-reads the context at full price.
+// The rules therefore move up at once, move down only after a run of smaller prompts,
+// and never move down when the context is large.
+import { TIERS } from './classify.mjs';
+
+const rank = (tier) => TIERS.indexOf(tier);
+
+/** The tier whose model name appears in `model` (e.g. "claude-opus-5-5[1m]" -> complex), or null. */
+export function tierOf(model, models) {
+  const m = String(model ?? '').toLowerCase();
+  // Highest tier first, so a policy that maps two tiers to one model picks the upper one.
+  for (const tier of [...TIERS].reverse()) {
+    const name = String(models?.[tier] ?? '').toLowerCase();
+    if (name && m.includes(name)) return tier;
+  }
+  return null;
+}
+
+/** State for a session whose selected model is `baseModel`, before any routing. */
+export const initialState = (baseModel, baseTier) => ({ baseModel, baseTier, tier: baseTier, streak: [] });
+
+/**
+ * @param {object|null} state     what the previous turn returned, or null
+ * @param {{tier:string, confidence:number}|null} c  the turn's classified prompt, or null when none
+ * @param {{baseModel:string, contextTokens?:number, policy:object}} facts
+ * @returns {{state:object|null, tier:string|null, model:string|null, routed:boolean, reason:string}}
+ *   `model` is null when the request should go out unchanged, on the selected model.
+ */
+export function decide(state, c, { baseModel, contextTokens, policy }) {
+  const ms = policy.mainSession ?? {};
+  const limits = ms.downLimits ?? {};
+  const downAfter = ms.downAfter ?? 3;
+  const ctx = Number.isFinite(contextTokens) ? contextTokens : null;
+  const over = (tier) => ctx === null || ctx > (limits[tier] ?? 0);
+
+  const baseTier = tierOf(baseModel, policy.models);
+  if (!baseTier) return { state: null, tier: null, model: null, routed: false, reason: 'unknown base model' };
+
+  // A new selection (/model, a fallback) starts over from it.
+  let s = state && state.baseModel === baseModel && state.baseTier === baseTier ? state : initialState(baseModel, baseTier);
+  let tier = s.tier;
+  let streak = s.streak ?? [];
+  const reasons = [];
+  if (s !== state) reasons.push(state ? 'selected model changed' : 'first turn');
+
+  // Haiku costs more past its long-context threshold, so it is left at the start of a turn.
+  if (tier === 'simple' && baseTier !== 'simple' && ctx !== null && ctx > (limits.simple ?? Infinity)) {
+    tier = baseTier; streak = []; reasons.push('context too large for haiku');
+  }
+
+  if (!c) reasons.push('no prompt to classify');
+  else if (c.confidence < (policy.minConfidence ?? 0.6)) {
+    // Unclear: never move down, and neither add to nor reset the streak.
+    if (rank(tier) < rank(baseTier)) { tier = baseTier; reasons.push('low confidence: back to selected model'); }
+    else reasons.push('low confidence: hold');
+  } else if (rank(c.tier) > rank(tier)) {
+    tier = c.tier; streak = []; reasons.push('up');
+  } else if (rank(c.tier) === rank(tier)) {
+    streak = []; reasons.push('same tier');
+  } else {
+    streak = [...streak, c.tier].slice(-downAfter);
+    if (streak.length < downAfter) reasons.push(`hold: ${streak.length} of ${downAfter} smaller prompts`);
+    else {
+      const target = streak.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      if (over(target)) reasons.push('hold: context too large to move down');
+      else { tier = target; streak = []; reasons.push(`down after ${downAfter}`); }
+    }
+  }
+
+  s = { ...s, tier, streak };
+  // Compare tiers, never strings: on the selected tier the request goes out untouched,
+  // so a pinned version or a [1m] variant is kept.
+  const same = tier === baseTier || policy.models[tier] === policy.models[baseTier];
+  return { state: s, tier, model: same ? null : policy.models[tier], routed: !same, reason: reasons.join('; ') };
+}

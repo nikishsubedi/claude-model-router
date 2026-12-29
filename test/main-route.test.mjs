@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { classify } from '../src/classify.mjs';
+import { decide, tierOf } from '../src/main-route.mjs';
+import { mainMode, merge } from '../src/policy.mjs';
+
+const POLICY = JSON.parse(fs.readFileSync(new URL('../policy.json', import.meta.url)));
+const SIMPLE = 'Find where VAT is calculated';
+const STANDARD = 'Implement the CSV export';
+const COMPLEX = 'Fix the race condition in reservations';
+
+// Runs prompts through decide() the way the hooks module does: one call per turn,
+// each turn's state fed into the next. Returns every turn's choice.
+function turns(baseModel, prompts, { ctx = 1000, policy = POLICY, state = null } = {}) {
+  const out = [];
+  for (const p of prompts) {
+    const r = decide(state, p === null ? null : classify(p), { baseModel, contextTokens: typeof ctx === 'function' ? ctx(out.length) : ctx, policy });
+    state = r.state; out.push(r);
+  }
+  return out;
+}
+const models = (rs) => rs.map((r) => r.model);
+
+test('the prompts these tests lean on classify as assumed', () => {
+  assert.equal(classify(SIMPLE).tier, 'simple');
+  assert.equal(classify(STANDARD).tier, 'standard');
+  assert.equal(classify(COMPLEX).tier, 'complex');
+  assert.ok(classify('yes').confidence < POLICY.minConfidence);
+});
+
+test('tiers come from the model name, pinned versions and variants included', () => {
+  assert.equal(tierOf('claude-opus-5-5[1m]', POLICY.models), 'complex');
+  assert.equal(tierOf('claude-sonnet-5-5-20261001', POLICY.models), 'standard');
+  assert.equal(tierOf('haiku', POLICY.models), 'simple');
+  assert.equal(tierOf('claude-fable-5-2', POLICY.models), null);
+});
+
+test('complex work moves up at once, standard work too', () => {
+  assert.deepEqual(models(turns('claude-sonnet-5-5', [COMPLEX])), ['opus']);
+  assert.deepEqual(models(turns('claude-haiku-5-5', [STANDARD])), ['sonnet']);
+});
+
+test('moving down takes three smaller prompts in a row, to the highest of them', () => {
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE])), [null, null, 'haiku']);
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, STANDARD, SIMPLE])), [null, null, 'sonnet']);
+});
+
+test('a prompt at the current tier resets the run', () => {
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, COMPLEX, SIMPLE, SIMPLE])), [null, null, null, null, null]);
+});
+
+test('"yes" after an Opus turn stays on Opus', () => {
+  const rs = turns('claude-sonnet-5-5', [COMPLEX, 'yes']);
+  assert.deepEqual(models(rs), ['opus', 'opus']);
+  assert.match(rs[1].reason, /low confidence: hold/);
+});
+
+test('"yes" after a routed Haiku turn returns to the selected model and stays', () => {
+  const rs = turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE, 'yes', 'yes']);
+  assert.deepEqual(models(rs), [null, null, 'haiku', null, null]);
+  assert.equal(rs[3].tier, 'complex');
+});
+
+test('an unclear prompt neither adds to nor resets the run', () => {
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, 'yes', SIMPLE])), [null, null, null, 'haiku']);
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, 'yes', 'yes', SIMPLE])), [null, null, null, null]);
+});
+
+test('moving down respects each target tier\'s context limit', () => {
+  // standard: 40,000. simple: 90,000.
+  assert.deepEqual(models(turns('claude-opus-5-5', [STANDARD, STANDARD, STANDARD], { ctx: 50000 })), [null, null, null]);
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE], { ctx: 50000 })), [null, null, 'haiku']);
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE], { ctx: 95000 })), [null, null, null]);
+});
+
+test('an unknown context size never moves down', () => {
+  assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE], { ctx: null })), [null, null, null]);
+  assert.deepEqual(models(turns('claude-sonnet-5-5', [COMPLEX], { ctx: null })), ['opus']);
+});
+
+test('routed Haiku goes back to the selected model once context passes 90,000', () => {
+  const rs = turns('claude-opus-5-5', [SIMPLE, SIMPLE, SIMPLE, null, null], { ctx: (i) => (i < 4 ? 1000 : 95000) });
+  assert.deepEqual(models(rs), [null, null, 'haiku', 'haiku', null]);
+  assert.match(rs[4].reason, /context too large for haiku/);
+  // Selected Haiku is not routing, so it is left alone.
+  assert.deepEqual(models(turns('claude-haiku-5-5', [SIMPLE], { ctx: 95000 })), [null]);
+});
+
+test('a pinned full model ID goes out unchanged whenever the chosen tier is its own', () => {
+  const pinned = 'claude-sonnet-5-5-20261001';
+  // Back down from Opus takes the usual three prompts; then the pinned ID is kept.
+  const rs = turns(pinned, [STANDARD, COMPLEX, STANDARD, STANDARD, STANDARD]);
+  assert.deepEqual(models(rs), [null, 'opus', 'opus', 'opus', null]);
+  assert.equal(rs[4].tier, 'standard');
+});
+
+test('turns with no prompt hold the current model', () => {
+  assert.deepEqual(models(turns('claude-sonnet-5-5', [COMPLEX, null, null])), ['opus', 'opus', 'opus']);
+});
+
+test('a model the policy does not name is left alone', () => {
+  const [r] = turns('claude-fable-5-2', [SIMPLE]);
+  assert.equal(r.model, null); assert.equal(r.routed, false); assert.equal(r.reason, 'unknown base model');
+});
+
+test('changing the selected model starts over from it', () => {
+  const [a] = turns('claude-sonnet-5-5', [COMPLEX]);
+  const b = decide(a.state, classify('yes'), { baseModel: 'claude-haiku-5-5', contextTokens: 1000, policy: POLICY });
+  assert.equal(b.tier, 'simple'); assert.equal(b.model, null); assert.match(b.reason, /selected model changed/);
+});
+
+test('main mode follows mainSession.mode but never exceeds the plugin mode', () => {
+  const m = (mode, main) => mainMode(merge(POLICY, { mode, mainSession: { mode: main } }));
+  assert.equal(mainMode(POLICY), 'shadow');
+  assert.equal(m('on', 'on'), 'on');
+  assert.equal(m('off', 'on'), 'off');
+  assert.equal(m('shadow', 'on'), 'shadow');
+  assert.equal(m('on', 'off'), 'off');
+  assert.equal(m('on', 'bogus'), 'off');
+});
