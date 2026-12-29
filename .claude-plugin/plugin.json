@@ -1,0 +1,5 @@
+{
+  "name": "model-router",
+  "version": "0.1.0",
+  "description": "Routes Claude Code subagents to Haiku, Sonnet or Opus using local rules. No extra API calls."
+}

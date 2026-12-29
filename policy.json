@@ -1,0 +1,29 @@
+{
+  "mode": "on",
+  "models": { "simple": "haiku", "standard": "sonnet", "complex": "opus" },
+
+  "routeAgents": ["general-purpose", "claude", "Explore", "Plan"],
+  "agentBounds": {
+    "Explore": { "max": "standard" },
+    "Plan": { "min": "complex" }
+  },
+
+  "minConfidence": 0.6,
+  "hintOnComplexPrompt": true,
+
+  "provider": {
+    "type": "none",
+    "url": "http://127.0.0.1:11434",
+    "model": "qwen3:4b",
+    "timeoutMs": 2500
+  },
+
+  "logPrompts": false,
+
+  "pricesPerMTok": {
+    "haiku":  { "in": 0.10, "out": 0.50, "write5m": 0.125, "write1h": 0.20, "read": 0.01, "longAbove": 100000, "longMultiplier": 5 },
+    "sonnet": { "in": 2, "out": 10, "write5m": 2.5, "write1h": 4, "read": 0.10 },
+    "opus":   { "in": 4, "out": 20, "write5m": 5, "write1h": 8, "read": 0.20 },
+    "fable":  { "in": 8, "out": 40, "write5m": 10, "write1h": 16, "read": 0.20 }
+  }
+}

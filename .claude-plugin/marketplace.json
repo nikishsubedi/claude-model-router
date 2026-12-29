@@ -1,0 +1,7 @@
+{
+  "name": "model-router-local",
+  "owner": { "name": "local" },
+  "plugins": [
+    { "name": "model-router", "source": "./", "description": "Routes Claude Code subagents to the cheapest model that fits the task." }
+  ]
+}
