@@ -4,7 +4,7 @@ import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'
 import { spawn } from 'node:child_process';
 import { classify } from '../src/classify.mjs';
 import { costOf, summarise } from '../src/stats.mjs';
-import { dev } from './cases.mjs';
+import { dev, regressions } from './cases.mjs';
 
 const HOOK = new URL('../src/hook.mjs', import.meta.url).pathname;
 function setup(policy) { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'router-')); if (policy) fs.writeFileSync(path.join(d, 'policy.json'), typeof policy === 'string' ? policy : JSON.stringify(policy)); return d; }
@@ -19,7 +19,7 @@ function run(dir, payload) {
 const logs = (d) => fs.readFileSync(path.join(d, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const agent = (prompt, extra = {}) => ({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: 't1', session_id: 's', model: 'claude-sonnet-5-6', tool_input: { description: 'd', prompt, subagent_type: 'general-purpose', ...extra } });
 
-for (const [tier, agentType, task] of dev) test(`classify ${tier}: ${task}`, () => assert.equal(classify(task, { agentType }).tier, tier));
+for (const [tier, agentType, task] of [...dev, ...regressions]) test(`classify ${tier}: ${task}`, () => assert.equal(classify(task, { agentType }).tier, tier));
 
 test('complex design and review work is not marked low confidence', () => {
   for (const t of ['Design the architecture for multi-tenant reports', 'Review the auth middleware for security holes'])
@@ -40,6 +40,12 @@ test('escalation note names the next model, and the user at the top', async () =
   assert.match((await run(d, agent('Fix the deadlock'))).out.updatedInput.prompt, /ask the user/);
 });
 test('high-risk mechanical edit never goes to haiku', async () => assert.equal((await run(setup(), agent('Rename the column in the payments migration'))).out.updatedInput.model, 'sonnet'));
+test('billing and auth changes never go to haiku, whatever limit the brief adds', async () => {
+  const d = setup();
+  for (const limit of ['', ' Do not change the public API.', " Don't modify the tests.", ' Do not edit unrelated files.', ' No changes to the database schema.', ' Do it without changing the response shape.'])
+    for (const task of ['Refactor the ledger posting module.', 'Rewrite the auth middleware to use JWT.', 'Make the invoice list load faster.'])
+      assert.notEqual((await run(d, agent(task + limit))).out.updatedInput.model, 'haiku', task + limit);
+});
 test('low confidence defaults to sonnet', async () => assert.equal((await run(setup(), agent('the thing from before'))).out.updatedInput.model, 'sonnet'));
 test('explicit model and custom agents are untouched', async () => {
   const d = setup();

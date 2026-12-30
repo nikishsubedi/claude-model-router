@@ -45,3 +45,41 @@ export const holdout = [
   ['complex', 'general-purpose', 'Two workers sometimes deadlock when closing the fiscal year'],
   ['complex', 'Plan', 'Plan the move from REST polling to websockets'],
 ];
+// Tasks an earlier version sent to the wrong tier, and near misses the fixes must not catch.
+export const regressions = [
+  // A limit on the change is not a read-only task.
+  ['standard', 'general-purpose', 'Implement pagination on the orders endpoint. Do not change the response format.'],
+  ['complex', 'general-purpose', 'Refactor the billing module across all services to use the new ledger schema. Do not modify the public API.'],
+  ['standard', 'general-purpose', "Fix the null check in payment.service.ts, but don't change the function signature"],
+  ['standard', 'general-purpose', 'Fix the null check in payment.service.ts, but don\u2019t change the function signature'],
+  ['standard', 'general-purpose', 'Add a tenant_id column to invoices with a migration. No changes to existing rows.'],
+  ['standard', 'general-purpose', 'Write unit tests for the discount calculator without modifying the source file'],
+  ['standard', 'general-purpose', 'Write unit tests for the parser. Do not modify the code.'],
+  ['complex', 'general-purpose', 'Migrate all endpoints from session auth to JWT without changing existing client behaviour'],
+  ['standard', 'general-purpose', 'Add a read-only flag to the settings form'],
+  ['simple', 'general-purpose', 'Find all usages of formatCurrency. Do not edit any files.'],
+  ['simple', 'general-purpose', 'Read-only task: find which files need to change to update the tax rate. Report back only.'],
+  ['simple', 'general-purpose', 'Look through the invoice service and write a short summary. Do not modify anything.'],
+  ['simple', 'general-purpose', 'Fix the typo in the README. Do not change anything else.'],
+  // The risk floor and the change verbs.
+  ['standard', 'general-purpose', 'Make the invoice list load faster'],
+  ['standard', 'general-purpose', 'Handle empty carts in the payment flow and show an error'],
+  ['standard', 'general-purpose', 'Make auth tokens expire after 15 minutes and describe it in the changelog'],
+  ['standard', 'general-purpose', 'Show a confirmation dialog before logout'],
+  ['standard', 'general-purpose', 'Make the distributor list show only active accounts'],
+  ['standard', 'general-purpose', 'Look up the exchange rate API and wire it into checkout'],
+  ['standard', 'general-purpose', 'Read the spec in docs/returns.md and produce the endpoint'],
+  ['simple', 'general-purpose', 'Find where we handle errors'],
+  ['simple', 'general-purpose', 'Make a list of all the endpoints'],
+  ['simple', 'general-purpose', 'Can you explain what the deploy script does?'],
+  // Looking for a cause is not a lookup.
+  ['complex', 'general-purpose', 'Find the bug that makes checkout totals wrong for some customers'],
+  ['complex', 'general-purpose', 'Identify the cause of the crash in the payment webhook'],
+  ['complex', 'general-purpose', 'Explain why invoice totals are off by one cent for some distributors'],
+  ['complex', 'general-purpose', 'Debug the login failure that only happens in production'],
+  ['complex', 'general-purpose', 'The app hangs after a few hours. Work out what is going on'],
+  ['complex', 'general-purpose', "Check whether one tenant can read another tenant's invoices"],
+  ['simple', 'general-purpose', 'Explain why we use zod instead of joi'],
+  ['simple', 'general-purpose', 'Find the bug report template'],
+  ['simple', 'general-purpose', 'List every place we debug log the payload'],
+];
