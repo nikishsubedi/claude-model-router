@@ -17,13 +17,19 @@ export function summarise(entries, prices) {
   const stops = new Map(entries.filter((e) => e.ev === 'stop').map((e) => [e.agentId, e]));
   const rows = new Map();
   for (const [id, s] of stops) {
-    const r = routes.get(starts.get(id)?.call);
-    if (!r) continue;
-    const parent = Object.keys(prices).find((k) => (r.parentModel ?? '').includes(k));
-    const key = `${r.mode === 'shadow' ? '(shadow) ' : ''}${r.category ?? 'explicit'} -> ${r.model}`;
-    const row = rows.get(key) ?? { route: key, runs: 0, blocked: 0, ms: 0, cost: 0, atParent: 0 };
+    const start = starts.get(id);
+    const r = routes.get(start?.call);
+    // Runs the router left alone (forks, agents with their own model) still count, on their own row.
+    // A stop with no usage and no start is not a run.
+    if (!r && !s.usage?.length) continue;
+    const model = r?.model ?? start?.resolvedModel ?? s.usage[0]?.model ?? 'unknown';
+    const parent = r && Object.keys(prices).find((k) => (r.parentModel ?? '').includes(k));
+    const key = r
+      ? `${r.mode === 'shadow' ? '(shadow) ' : ''}${r.category ?? 'explicit'} -> ${r.model}`
+      : `${s.agent || 'unknown'} (not routed) -> ${model}`;
+    const row = rows.get(key) ?? { route: key, routed: !!r, runs: 0, blocked: 0, ms: 0, cost: 0, atParent: r ? 0 : null };
     row.runs++; row.blocked += s.blocked ? 1 : 0; row.ms += s.ms ?? 0;
-    for (const u of s.usage) { row.cost += costOf(u, prices) ?? 0; row.atParent += costOf(u, prices, parent) ?? 0; }
+    for (const u of s.usage ?? []) { row.cost += costOf(u, prices) ?? 0; if (r) row.atParent += costOf(u, prices, parent) ?? 0; }
     rows.set(key, row);
   }
   return [...rows.values()].sort((a, b) => b.runs - a.runs);
@@ -71,8 +77,9 @@ if (process.argv[1]?.endsWith('stats.mjs')) {
   if (!rows.length) console.log('No finished subagent runs logged yet.');
   else {
     console.log('| Route | Runs | Blocked | Avg time | API-price cost | Same tokens on parent model |\n|---|---|---|---|---|---|');
-    for (const r of rows) console.log(`| ${r.route} | ${r.runs} | ${r.blocked} (${Math.round(100 * r.blocked / r.runs)}%) | ${(r.ms / r.runs / 1000).toFixed(1)}s | $${r.cost.toFixed(4)} | $${r.atParent.toFixed(4)} |`);
+    for (const r of rows) console.log(`| ${r.route} | ${r.runs} | ${r.blocked} (${Math.round(100 * r.blocked / r.runs)}%) | ${(r.ms / r.runs / 1000).toFixed(1)}s | $${r.cost.toFixed(4)} | ${r.atParent === null ? '-' : `$${r.atParent.toFixed(4)}`} |`);
     console.log('\nThe last column reprices the tokens used. It is not measured savings: another model would have used a different number of tokens.');
+    if (rows.some((r) => !r.routed)) console.log('"(not routed)" rows are agents the router left on their own model: forks share the parent\'s prompt cache, and agents with a set model keep it.');
   }
 
   const main = summariseMain(mainEntries());

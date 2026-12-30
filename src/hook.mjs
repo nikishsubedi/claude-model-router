@@ -76,7 +76,9 @@ function subagentStop(i) {
       for (const b of e.message.content ?? []) if (b.type === 'tool_use' && b.name === 'SubagentHandback') report += '\n' + (b.input?.message ?? '');
       if (e.message.usage) seen.set(e.message.id, { model: e.message.model, u: e.message.usage });
     }
-  } catch { /* no transcript: log the stop without usage */ }
+  } catch { /* no transcript */ }
+  // A stop with no transcript to read is not a subagent run the stats can use: don't log it.
+  if (first === undefined && !seen.size) return;
   const usage = [...seen.values()].map(({ model, u }) => {
     const w1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
     return { model, in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, read: u.cache_read_input_tokens ?? 0, w1h, w5m: (u.cache_creation_input_tokens ?? 0) - w1h };

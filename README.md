@@ -71,7 +71,7 @@ Subagents are routed as before. When a prompt looks complex, the router also add
 MODEL_ROUTER_MODE=shadow claude
 ```
 
-Shadow mode logs what it would have picked and changes nothing. `off` disables it. Either one also covers the main session, whatever `mainSession.mode` says. Run `/model-router:stats` for subagent runs, blocked rate, time and cost by route, and for main-session turns by model and how often the model changed between turns.
+Shadow mode logs what it would have picked and changes nothing. `off` disables it. Either one also covers the main session, whatever `mainSession.mode` says. Run `/model-router:stats` for subagent runs, blocked rate, time and cost by route, and for main-session turns by model and how often the model changed between turns. Subagents the router leaves alone, such as forks (they share the parent's prompt cache, so they stay on its model), appear as `(not routed)` rows.
 
 Subagent routes are logged to `~/.claude/model-router/log.jsonl`, with a hash of each task, not the text. Main-session choices go to `~/.claude/model-router/main/<session-id>.jsonl`: the selected and chosen model, the tier, the classifier's reasons and the context size, never the prompt.
 

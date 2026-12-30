@@ -97,6 +97,25 @@ test('stop event sums usage once per message and detects a blocked report', asyn
   await stop('tried\nROUTER_BLOCKED (…): no idea'); await stop('All good, no ROUTER_BLOCKED needed');
   const [a, b] = logs(d); assert.equal(a.usage.length, 2); assert.equal(a.blocked, true); assert.equal(b.blocked, false);
 });
+test('stop with no transcript is not logged', async () => {
+  const d = setup();
+  await run(d, { hook_event_name: 'SubagentStop', agent_id: 'x', agent_type: '', agent_transcript_path: path.join(d, 'missing.jsonl') });
+  await run(d, { hook_event_name: 'SubagentStop', agent_id: 'y' });
+  assert.equal(fs.existsSync(path.join(d, 'log.jsonl')), false);
+});
+test('stats: unrouted runs (forks) get their own row; empty stops are skipped', () => {
+  const prices = JSON.parse(fs.readFileSync(new URL('../policy.json', import.meta.url))).pricesPerMTok;
+  const u = { model: 'claude-sonnet-5-6', in: 0, out: 1000, read: 0, w5m: 0, w1h: 0 };
+  const rows = summarise([
+    { ev: 'start', call: 'f1', agentId: 'a', resolvedModel: 'claude-sonnet-5-6' }, { ev: 'stop', agentId: 'a', agent: 'fork', blocked: false, ms: 80000, usage: [u] },
+    { ev: 'start', call: 'f2', agentId: 'b', resolvedModel: 'claude-sonnet-5-6' }, { ev: 'stop', agentId: 'b', agent: 'fork', blocked: false, ms: 70000, usage: [u] },
+    { ev: 'stop', agentId: 'c', agent: '', blocked: false, ms: null, usage: [] },
+  ], prices);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].route, 'fork (not routed) -> claude-sonnet-5-6');
+  assert.equal(rows[0].runs, 2); assert.equal(rows[0].routed, false); assert.equal(rows[0].atParent, null);
+  assert.ok(rows[0].cost > 0);
+});
 test('cost: haiku long-prompt price, and join from stop to route', () => {
   const prices = JSON.parse(fs.readFileSync(new URL('../policy.json', import.meta.url))).pricesPerMTok;
   const u = (n) => ({ model: 'claude-haiku-5-5', in: n, out: 0, read: 0, w5m: 0, w1h: 0 });
