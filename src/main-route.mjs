@@ -2,7 +2,7 @@
 //
 // Prompt caches belong to one model, so every switch re-reads the context at full price.
 // The rules therefore move up at once, move down only after a run of smaller prompts,
-// and never move down when the context is large.
+// and never move below the selected model when the context is large.
 import { TIERS } from './classify.mjs';
 
 const rank = (tier) => TIERS.indexOf(tier);
@@ -34,11 +34,13 @@ export function decide(state, c, { baseModel, contextTokens, policy }) {
   const downAfter = ms.downAfter ?? 3;
   const headroom = ms.downHeadroom ?? 0;
   const ctx = Number.isFinite(contextTokens) ? contextTokens : null;
-  // Moving down needs room to spare under the target's limit, so it isn't left again a turn later.
-  const tooBigToMoveDown = (tier) => ctx === null || ctx > (limits[tier] ?? 0) - headroom;
 
   const baseTier = tierOf(baseModel, policy.models);
   if (!baseTier) return { state: null, tier: null, model: null, routed: false, reason: 'unknown base model' };
+
+  // Going below the selected model needs room to spare under the target's limit, so it isn't left
+  // again a turn later. Nothing forces a move off the selected model, so going back to it is always fine.
+  const tooBigToMoveDown = (tier) => rank(tier) < rank(baseTier) && (ctx === null || ctx > (limits[tier] ?? 0) - headroom);
 
   // A new selection (/model, a fallback) starts over from it.
   let s = state && state.baseModel === baseModel && state.baseTier === baseTier ? state : initialState(baseModel, baseTier);
@@ -65,7 +67,8 @@ export function decide(state, c, { baseModel, contextTokens, policy }) {
     streak = [...streak, c.tier].slice(-downAfter);
     if (streak.length < downAfter) reasons.push(`hold: ${streak.length} of ${downAfter} smaller prompts`);
     else {
-      const target = streak.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      let target = streak.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      if (rank(tier) > rank(baseTier) && tooBigToMoveDown(target)) target = baseTier;
       if (tooBigToMoveDown(target)) reasons.push('hold: context too large to move down');
       else { tier = target; streak = []; reasons.push(`down after ${downAfter}`); }
     }

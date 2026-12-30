@@ -67,6 +67,17 @@ test('an unclear prompt neither adds to nor resets the run', () => {
   assert.deepEqual(models(turns('claude-opus-5-5', [SIMPLE, 'yes', 'yes', SIMPLE])), [null, null, null, null]);
 });
 
+test('after moving up, three smaller prompts return to the selected model at any context size', () => {
+  const back = (base, prompts, ctx) => models(turns(base, prompts, { ctx }));
+  assert.deepEqual(back('claude-sonnet-5-6', [COMPLEX, SIMPLE, SIMPLE, SIMPLE, SIMPLE], 150000), ['opus', 'opus', 'opus', null, null]);
+  assert.deepEqual(back('claude-sonnet-5-6', [COMPLEX, STANDARD, STANDARD, STANDARD], 150000), ['opus', 'opus', 'opus', null]);
+  assert.deepEqual(back('claude-haiku-5-5', [STANDARD, SIMPLE, SIMPLE, SIMPLE], 80000), ['sonnet', 'sonnet', 'sonnet', null]);
+  // Below the selected model the limits still hold.
+  assert.deepEqual(back('claude-opus-5-6', [STANDARD, STANDARD, STANDARD, STANDARD], 150000), [null, null, null, null]);
+  // An unknown context size doesn't trap it either.
+  assert.deepEqual(back('claude-sonnet-5-6', [COMPLEX, STANDARD, STANDARD, STANDARD], undefined), ['opus', 'opus', 'opus', null]);
+});
+
 test('moving down respects each target tier\'s limit less the headroom', () => {
   // Sonnet: 120,000 limit - 20,000 headroom = 100,000. Haiku: 90,000 - 20,000 = 70,000.
   const three = (p, ctx, base = 'claude-opus-5-5') => models(turns(base, [p, p, p], { ctx }));
