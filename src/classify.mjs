@@ -15,8 +15,15 @@ const READ_ONLY = new RegExp([
   String.raw`\breport back only\b`,
   String.raw`\b(?:(?:do not|don['\u2019]t|never) (?:edit|change|modify|write)|without (?:editing|changing|modifying)|no (?:edits|changes))(?: (?:to )?(?:anything|(?:any |the |any of the )?(?:files?|code)))?\s*(?=[.;,:!)\n]|$|(?:yet|or|and|just|only)\b)`,
 ].join('|'), 'i');
-// "Do not change the public API" limits a task, it doesn't describe one. Taken out before looking for verbs.
-const LIMIT = /\b(?:(?:do not|don['\u2019]t|never) (?:edit|change|modify|write|touch|alter|break|remove|delete|rename|add|update|refactor|create)|(?:without|avoid) (?:editing|changing|modifying|touching|altering|breaking|removing|deleting|renaming|adding|updating)|no (?:edits|changes))\b[^.,;\n]*/gi;
+// "Do not change the public API" and "follow the existing architecture" limit a task; they don't describe one.
+// Taken out before looking for verbs and deep topics.
+const LIMIT = new RegExp([
+  String.raw`\b(?:(?:do not|don['\u2019]t|never) (?:edit|change|modify|write|touch|alter|break|remove|delete|rename|add|update|refactor|create)|(?:without|avoid) (?:editing|changing|modifying|touching|altering|breaking|removing|deleting|renaming|adding|updating)|no (?:edits|changes))\b[^.,;\n]*`,
+  String.raw`\b(?:follow(?:ing)?|keep(?:ing)? to|stick(?:ing)? to|respect(?:ing)?|preserv(?:e|ing)|reus(?:e|ing)|match(?:ing)?|(?:stay(?:ing)? )?(?:consistent|in line) with) (?:the |our )?(?:existing|current|established) [^.,;\n]*`,
+].join('|'), 'gi');
+// Visual work: an "inconsistent" here is a mismatch to fix, not a cause to find.
+const VISUAL = /\b(designs?|typography|spacing|layouts?|styl(?:e|es|ing)|colou?rs?|alignment|fonts?|font sizes?|padding|margins?|visual(?:ly)?|pixels?|css|figma|mock-?ups?)\b/i;
+const INCONSISTENT = /\binconsisten(?:t|cies|cy)\b/i;
 
 // "Summarize the deploy script": opens with a read verb, and the write verb is not an instruction.
 const OPENS_READ = new RegExp(`^\\s*(?:(?:please|can you|could you|would you) )*${READ_VERBS.source}`, 'im');
@@ -37,7 +44,7 @@ const MECHANICAL = /\b(typo|spelling|rename|format(?:ting)?|lint|prettier|commen
 const SYMPTOM = "wrong|incorrect|off by|missing|fail(?:s|ed|ing)?|crash(?:es|ed|ing)?|hang(?:s|ing)?|slow|broken|breaks|empty|duplicated?|twice|stop(?:s|ped)|stuck|tim(?:es|ed|ing) out";
 const DEEP = [
   ['concurrency', /\b(race conditions?|deadlocks?|concurren(?:t(?! index)|cy)|locking|isolation level|double[- ](?:charge|post|submit)\w*)\b/i],
-  ['unknown cause', /\b(root cause|intermittent(?:ly)?|investigate why|why [^.?\n]{0,60}sometimes|flaky|sporadic(?:ally)?|cannot reproduce|can't reproduce|not sure why|(?:no idea|nobody knows|don't know|unclear|figure out|find out) why|drifts?|inconsisten(?:t|cies|cy)|(?:does|do)(?:n't| not) (?:match|tally|reconcile)|why do(?:es)? [^.?\n]{0,60} not (?:match|tally|reconcile)|memory leak)\b/i],
+  ['unknown cause', /\b(root cause|intermittent(?:ly)?|investigate why|why [^.?\n]{0,60}sometimes|flaky|sporadic(?:ally)?|cannot reproduce|can't reproduce|not sure why|(?:no idea|nobody knows|don't know|unclear|figure out|find out) why|drifts?|(?:does|do)(?:n't| not) (?:match|tally|reconcile)|why do(?:es)? [^.?\n]{0,60} not (?:match|tally|reconcile)|memory leak)\b/i],
   ['unknown cause', new RegExp([
     String.raw`\b(?:find|identify|locate|track down|trace|determine|diagnose|pinpoint) (?:the |a |any |what )?(?:\w+ ){0,2}(?:bugs?(?! (?:reports?|tracker|template|ids?)\b)|causes?|culprit|regression)\b`,
     String.raw`\bwhy\b[^.?\n]{0,80}\b(?:${SYMPTOM})\b`,
@@ -72,12 +79,15 @@ export function classify(text, { agentType } = {}) {
   const readOnly = searchAgent || noEdits || lookup || (READ_VERBS.test(asked) && !hasWrite);
   const writes = !readOnly && hasWrite;
   let deep = [...new Set(DEEP.filter(([, re]) => re.test(asked)).map(([name]) => name))];
+  if (INCONSISTENT.test(asked) && !VISUAL.test(asked) && !deep.includes('unknown cause')) deep.push('unknown cause');
   // A plain lookup about a hard topic is still a lookup.
   if (readOnly && !ASKS_FOR_JUDGEMENT.test(asked) && deep.every((d) => TOPIC_ONLY.has(d))) deep = [];
   const files = new Set(t.match(FILE) || []).size;
   const wide = WIDE.test(asked) || files >= 5;
   const risky = RISK.test(t);
   const mechanical = MECHANICAL.test(asked);
+  // Matching a design across many screens repeats one kind of fix, as a mechanical edit does.
+  const visual = VISUAL.test(asked);
   const long = t.length > 2500;
 
   let score = 0;
@@ -87,7 +97,7 @@ export function classify(text, { agentType } = {}) {
   if (writes && mechanical) reasons.push('mechanical edit');
   if (readOnly) reasons.push('read-only');
   if (writes && risky) add(1, 'touches a high-risk area');
-  if (writes && wide) add(mechanical ? 1 : 2, 'spans many modules');
+  if (writes && wide) add(mechanical || visual ? 1 : 2, 'spans many modules');
   if (long) add(1, 'long brief');
 
   let tier = score >= 4 ? 'complex' : score >= 2 ? 'standard' : 'simple';

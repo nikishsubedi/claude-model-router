@@ -24,6 +24,14 @@ export const dev = [
   ['standard', 'general-purpose', 'Add a concurrent index to orders'],
   ['complex', 'general-purpose', 'Why do the totals not match the ledger?'],
   ['complex', 'general-purpose', 'How should we design the retry system?'],
+  // UI fidelity work: a mismatch with the design is something to fix, not a cause to find.
+  ['standard', 'general-purpose', 'Fix the inconsistent spacing and font sizes on the settings page'],
+  ['standard', 'general-purpose', 'Correct inconsistencies in typography, spacing and colors across the entire application'],
+  ['complex', 'general-purpose', 'Stock counts are inconsistent between the warehouse report and the ledger, fix it'],
+  ['complex', 'general-purpose', 'The dashboard screen shows inconsistent totals after a transfer, fix it'],
+  // Following what exists is a limit on the task, not design work.
+  ['standard', 'general-purpose', 'Add a CSV export to the reports module, following the existing architecture of the module'],
+  ['complex', 'general-purpose', 'Preserve existing behaviour, and fix the race condition in checkout'],
 ];
 export const holdout = [
   ['simple', 'Explore', 'Where is the JWT middleware registered?'],

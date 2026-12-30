@@ -25,6 +25,17 @@ test('complex design and review work is not marked low confidence', () => {
   for (const t of ['Design the architecture for multi-tenant reports', 'Review the auth middleware for security holes'])
     assert.ok(classify(t).confidence >= 0.8, t);
 });
+test('a design-fidelity audit brief is not read as a bug hunt or design work', () => {
+  const brief = [
+    'Audit every screen of the application against the supplied designs and fix the differences.',
+    'Correct inconsistencies in typography, spacing, alignment, colors and components across the entire application.',
+    'Follow existing codebase architecture and component patterns.',
+    'Preserve existing business logic and functionality.',
+  ].join('\n');
+  const c = classify(brief);
+  assert.notEqual(c.tier, 'complex');
+  assert.ok(!c.reasons.some((r) => /deep reasoning/.test(r)), c.reasons.join('; '));
+});
 test('simple, standard and complex tasks get haiku, sonnet and opus', async () => {
   const d = setup();
   for (const [m, p] of [['haiku', 'Find where VAT is calculated'], ['sonnet', 'Implement the CSV export'], ['opus', 'Fix the race condition in reservations']])
