@@ -31,7 +31,11 @@ export type MainState = {
   proposal?: Rating | null;
   /** The last prompt with a clear action, rated. */
   lastClear?: Rating | null;
+  /** How the last finished turn went: tool calls, failures, failed checks. Read by the next turn's choice. */
+  lastTurn?: TurnStats | null;
 };
+
+export type TurnStats = { calls: number; errors: number; failedChecks: number; aborted?: boolean };
 
 declare module 'claude-code' {
   interface PluginState {

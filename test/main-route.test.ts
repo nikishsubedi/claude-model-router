@@ -38,6 +38,8 @@ function world(on: any, { policy = POLICY, env = {}, ctx = 1000, failModel, logF
   });
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }));
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }));
+  on('tool.call', (_: unknown, e: { tool: string; command?: string }) =>
+    /fail/.test(String(e.command)) ? { result: { stdout: '', stderr: 'failed' }, isError: true } : { result: { stdout: 'ok', stderr: '' } });
   on('turn.step', async function* (_: unknown, e: { turnId: string; index: number; model: string; agentId?: string }) {
     (e.agentId ? w.agentSent : w.sent).push(e.model);
     if (failModel && e.model === failModel) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
@@ -49,11 +51,13 @@ function world(on: any, { policy = POLICY, env = {}, ctx = 1000, failModel, logF
 
 let turnNo = 0;
 /** A prompt typed at the terminal, then its turn of `steps` requests on the selected model. */
-async function ask($: any, text: string, selected: string, { steps = 1, extra = {} as Record<string, unknown>, answer = 'Done.' } = {}) {
+async function ask($: any, text: string, selected: string,
+  { steps = 1, extra = {} as Record<string, unknown>, answer = 'Done.', commands = [] as string[], agentId = undefined as string | undefined, aborted = false } = {}) {
   await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...extra });
   const turnId = `t${++turnNo}`;
   for (let index = 0; index < steps; index++) await step($, { turnId, index, model: selected, messageCount: 1 });
-  await $.turn.complete({ turnId, answer, durationMs: 1, isAborted: false, reason: 'answer' });
+  for (const command of commands) await $.tool.call({ tool: 'Bash', command, ...(agentId ? { agentId } : {}) });
+  await $.turn.complete({ turnId, answer, durationMs: 1, isAborted: aborted, reason: aborted ? 'aborted' : 'answer' });
   return turnId;
 }
 async function step($: any, e: Record<string, unknown>) {
@@ -197,4 +201,49 @@ test('a logging failure does not change routing', async ($, on) => {
   const w = world(on, { logFails: true });
   await ask($, COMPLEX, 'claude-sonnet-5-5');
   expect(w.sent).toEqual(['opus']);
+});
+
+test('a turn with three failed tool calls moves the next turn up a tier', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5', { commands: ['ls fail-a', 'ls fail-b', 'ls fail-c'] });
+  await ask($, 'yes', 'claude-sonnet-5-5');
+  await ask($, STANDARD, 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'opus', 'opus']);
+  expect(w.log()[1]).toMatchObject({ struggled: true, reason: expect.stringMatching(/previous turn struggled/) });
+});
+
+test('two failed test runs are enough', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5', { commands: ['npm test # fail', 'npm test # fail again'] });
+  await ask($, STANDARD, 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'opus']);
+});
+
+test('two failed calls that are not checks are not a struggle', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5', { commands: ['ls fail-a', 'ls fail-b', 'ls ok'] });
+  await ask($, STANDARD, 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+});
+
+test('failures in a subagent do not count', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5', { commands: ['npm test # fail', 'npm test # fail', 'ls fail'], agentId: 'a1' });
+  await ask($, STANDARD, 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+});
+
+test('an interrupted turn does not count', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5', { commands: ['ls fail-a', 'ls fail-b', 'ls fail-c'], aborted: true });
+  await ask($, STANDARD, 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+});
+
+test('a struggle counts once, and failures do not carry into the next turn', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-opus-5-5', { commands: ['ls fail-a', 'ls fail-b'] });
+  await ask($, STANDARD, 'claude-opus-5-5', { commands: ['ls fail-c'] });
+  await ask($, STANDARD, 'claude-opus-5-5');
+  expect(w.log().some((l) => l.struggled)).toBe(false);
 });

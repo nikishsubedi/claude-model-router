@@ -4,5 +4,5 @@ export declare function initialState(baseModel: string, baseTier: Tier): RouteSt
 export declare function decide(
   state: RouteState | null,
   c: { tier: Tier; confidence: number } | null,
-  facts: { baseModel: string; contextTokens?: number; policy: Record<string, any> },
+  facts: { baseModel: string; contextTokens?: number; policy: Record<string, any>; struggled?: boolean },
 ): { state: RouteState | null; tier: Tier | null; model: string | null; routed: boolean; reason: string };

@@ -7,3 +7,7 @@ export declare function rateFollowUp(
   c: { confidence: number } | null,
   opts?: { proposal?: Rating | null; lastClear?: { tier: Tier } | null; maxLength?: number; minConfidence?: number },
 ): (Rating & { source: 'proposal' | 'last request' }) | null;
+export type TurnStats = { calls: number; errors: number; failedChecks: number; aborted?: boolean };
+export declare function emptyTurn(): TurnStats;
+export declare function recordCall(stats: TurnStats | null, call: { tool: string; command?: string; isError?: boolean }): TurnStats;
+export declare function struggled(stats: TurnStats | null | undefined, policy: Record<string, any>): boolean;

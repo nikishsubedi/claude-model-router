@@ -15,7 +15,8 @@
     "downHeadroom": 20000,
     "followUps": true,
     "followUpMaxLength": 200,
-    "logPromptText": false
+    "logPromptText": false,
+    "struggle": { "errors": 3, "failedChecks": 2 }
   },
 
   "minConfidence": 0.6,

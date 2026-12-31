@@ -3,15 +3,16 @@
 // prompt.submit classifies the prompt (the text is stored or logged only when
 // mainSession.logPromptText is on). A short reply with no clear action ("yes", "continue")
 // is rated by what it answers: the step Claude offered at the end of its last reply
-// (read at turn.complete), else the last clear request. The first turn.step of the turn
-// decides once, and every step of that turn reuses the choice.
+// (read at turn.complete), else the last clear request. A turn whose tool calls kept
+// failing raises the next turn by a tier. The first turn.step of the turn decides once,
+// and every step of that turn reuses the choice.
 // Anything that goes wrong leaves the request as it was, on the model the user selected.
 import type { EngineInterface, Register, TurnStepInput } from 'claude-code';
 import { atom, read, update } from 'claude-code';
-import type { Choice, MainState, Pending, Rating } from '../types';
+import type { Choice, MainState, Pending, Rating, TurnStats } from '../types';
 import { classify } from '../src/classify.mjs';
 import { decide } from '../src/main-route.mjs';
-import { rateFollowUp, readProposal } from '../src/context.mjs';
+import { emptyTurn, rateFollowUp, readProposal, recordCall, struggled } from '../src/context.mjs';
 import { mainMode, merge } from '../src/policy.mjs';
 
 const EMPTY: MainState = { route: null, pending: null, turn: null, disabled: false };
@@ -20,6 +21,8 @@ const MAIN = atom({ plugin: 'model-router', key: 'main' } as const, EMPTY);
 // Also kept here, so a turn keeps its choice even if a state write fails.
 let current: { id: string; choice: Choice } | null = null;
 let disabledHere = false;
+// The running turn's tool calls, counted here and saved when the turn ends.
+let turnStats: TurnStats = emptyTurn();
 
 type Policy = Record<string, any>;
 
@@ -64,20 +67,22 @@ async function choose($: EngineInterface, e: TurnStepInput): Promise<Choice> {
     if (mode !== 'off' && !s.disabled && !disabledHere) {
       let ctx: number | undefined;
       try { ctx = (await $.session.usage()).context.tokens; } catch { /* unknown: never move down */ }
-      const r = decide(s.route, s.pending, { baseModel: e.model, contextTokens: ctx, policy });
+      const hard = struggled(s.lastTurn, policy);
+      const r = decide(s.route, s.pending, { baseModel: e.model, contextTokens: ctx, policy, struggled: hard });
       choice = { mode, model: r.model, tier: r.tier };
       route = r.state;
       const p = s.pending;
       await log($, dir, {
         ev: 'main-route', turn: e.turnId, mode, selected: e.model, model: r.model ?? e.model, tier: r.tier,
         routed: r.routed, applied: mode === 'on' && r.routed, reason: r.reason, contextTokens: ctx ?? null,
+        ...(hard ? { struggled: true } : {}),
         prompt: p ? { tier: p.tier, category: p.category, risk: p.risk, confidence: p.confidence, reasons: p.reasons,
           ...(p.followUp ? { followUp: p.followUp } : {}), ...(p.text !== undefined ? { text: p.text } : {}) } : null,
       });
     }
   } finally {
     current = { id: e.turnId, choice };
-    await update($, MAIN, (v) => ({ ...v, route, pending: null, turn: current }));
+    await update($, MAIN, (v) => ({ ...v, route, pending: null, lastTurn: null, turn: current }));
   }
   return choice;
 }
@@ -119,15 +124,31 @@ export const register: Register = (on) => {
     return next(e);
   });
 
-  // What Claude offered to do next, so a reply of "yes" can be rated. Only the rating is kept.
-  on('turn.complete', async ($, e, next) => {
+  // Count the main conversation's tool calls and failures. Only observes: the call and its
+  // result pass through as they are.
+  on('tool.call', async ($, e, next) => {
     const r = await next(e);
     if (e.agentId === undefined) {
       try {
+        const command = e.tool === 'Bash' ? e.command : undefined;
+        turnStats = recordCall(turnStats, { tool: e.tool, command, isError: r.deny === undefined && r.isError === true });
+      } catch { /* not counted */ }
+    }
+    return r;
+  });
+
+  // What Claude offered to do next, so a reply of "yes" can be rated, and how the turn went.
+  // Only the rating and the counts are kept.
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e);
+    if (e.agentId === undefined) {
+      const lastTurn: TurnStats = { ...turnStats, aborted: e.isAborted || e.reason !== 'answer' };
+      turnStats = emptyTurn();
+      try {
         const { policy } = await loadPolicy($);
         const proposal = readProposal(e.answer, { minConfidence: policy.minConfidence ?? 0.6 });
-        await update($, MAIN, (v) => ({ ...v, proposal }));
-      } catch { /* no proposal: a short reply falls back to the last request */ }
+        await update($, MAIN, (v) => ({ ...v, proposal, lastTurn }));
+      } catch { /* no proposal or counts: the next turn is rated on its prompt alone */ }
     }
     return r;
   });

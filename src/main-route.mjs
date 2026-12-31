@@ -24,11 +24,12 @@ export const initialState = (baseModel, baseTier) => ({ baseModel, baseTier, tie
 /**
  * @param {object|null} state     what the previous turn returned, or null
  * @param {{tier:string, confidence:number}|null} c  the turn's classified prompt, or null when none
- * @param {{baseModel:string, contextTokens?:number, policy:object}} facts
+ * @param {{baseModel:string, contextTokens?:number, policy:object, struggled?:boolean}} facts
+ *   `struggled`: the previous turn hit repeated errors or failed checks.
  * @returns {{state:object|null, tier:string|null, model:string|null, routed:boolean, reason:string}}
  *   `model` is null when the request should go out unchanged, on the selected model.
  */
-export function decide(state, c, { baseModel, contextTokens, policy }) {
+export function decide(state, c, { baseModel, contextTokens, policy, struggled = false }) {
   const ms = policy.mainSession ?? {};
   const limits = ms.downLimits ?? {};
   const downAfter = ms.downAfter ?? 3;
@@ -52,6 +53,14 @@ export function decide(state, c, { baseModel, contextTokens, policy }) {
   // Haiku costs more past its long-context threshold, so it is left at the start of a turn.
   if (tier === 'simple' && baseTier !== 'simple' && ctx !== null && ctx > (limits.simple ?? Infinity)) {
     tier = baseTier; streak = []; reasons.push('context too large for haiku');
+  }
+
+  // A turn that kept failing asks for a stronger model next: at least one tier above the
+  // current one, whatever the prompt says. The rules below then move up as for any prompt.
+  if (struggled && rank(tier) < TIERS.length - 1) {
+    const up = TIERS[rank(tier) + 1];
+    c = { tier: c && rank(c.tier) > rank(up) ? c.tier : up, confidence: Math.max(c?.confidence ?? 0, 0.7) };
+    reasons.push('previous turn struggled');
   }
 
   if (!c) reasons.push('no prompt to classify');

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { classify } from '../src/classify.mjs';
 import { decide, tierOf } from '../src/main-route.mjs';
 import { mainMode, merge } from '../src/policy.mjs';
-import { lastParagraph, rateFollowUp, readProposal } from '../src/context.mjs';
+import { emptyTurn, lastParagraph, rateFollowUp, readProposal, recordCall, struggled } from '../src/context.mjs';
 
 const POLICY = JSON.parse(fs.readFileSync(new URL('../policy.json', import.meta.url)));
 const SIMPLE = 'Find where VAT is calculated';
@@ -212,4 +212,31 @@ test('rateFollowUp: short replies take the offer, else the last clear request', 
   assert.equal(rateFollowUp('x'.repeat(201), { confidence: 0.3 }, { lastClear }), null, 'too long');
   assert.equal(rateFollowUp(STANDARD, classify(STANDARD), { lastClear }), null, 'clear prompts keep their own rating');
   assert.equal(rateFollowUp('ok', unclear, { lastClear, maxLength: 1 }), null, 'maxLength from policy');
+});
+
+test('struggle: three failed calls or two failed checks; interrupted turns never', () => {
+  const run = (calls) => calls.reduce((s, c) => recordCall(s, c), emptyTurn());
+  const fail = (command, tool = 'Bash') => ({ tool, command, isError: true });
+  assert.equal(struggled(run([fail('ls a'), fail('ls b')]), POLICY), false);
+  assert.equal(struggled(run([fail('ls a'), fail('ls b'), fail('x', 'Edit')]), POLICY), true);
+  assert.equal(struggled(run([fail('npm test'), fail('npx tsc --noEmit')]), POLICY), true);
+  assert.equal(struggled(run([fail('npm test'), { tool: 'Bash', command: 'npm test', isError: false }]), POLICY), false);
+  assert.equal(struggled({ ...run([fail('a'), fail('b'), fail('c')]), aborted: true }, POLICY), false);
+  assert.equal(struggled(null, POLICY), false);
+  assert.equal(struggled(run([fail('a')]), { mainSession: { struggle: { errors: 1 } } }), true, 'thresholds from policy');
+});
+
+test('decide: after a struggle the turn goes at least one tier up, never past the top', () => {
+  const opusBase = { baseModel: 'claude-opus-5-5', contextTokens: 1000, policy: POLICY };
+  const sonnetBase = { ...opusBase, baseModel: 'claude-sonnet-5-5' };
+  const unclear = { tier: 'simple', confidence: 0.3 };
+  let r = decide(null, unclear, { ...sonnetBase, struggled: true });
+  assert.equal(r.tier, 'complex'); assert.match(r.reason, /previous turn struggled; up/);
+  r = decide(null, { tier: 'standard', confidence: 0.8 }, { ...opusBase, struggled: true });
+  assert.equal(r.tier, 'complex'); assert.equal(r.model, null, 'already at the top: unchanged');
+  const onHaiku = { baseModel: 'claude-opus-5-5', baseTier: 'complex', tier: 'simple', streak: [] };
+  r = decide(onHaiku, { tier: 'simple', confidence: 0.9 }, { ...opusBase, struggled: true });
+  assert.equal(r.tier, 'standard', 'one tier up from Haiku');
+  r = decide(onHaiku, { tier: 'complex', confidence: 0.85 }, { ...opusBase, struggled: true });
+  assert.equal(r.tier, 'complex', 'a harder prompt still wins');
 });

@@ -1,5 +1,5 @@
-// Context for the main session's routing: what a short reply refers to.
-// Pure: text in, ratings out. No text is kept.
+// Context for the main session's routing: what a short reply refers to, and how the
+// previous turn went. Pure: text and counts in, ratings out. No text is kept.
 import { classify } from './classify.mjs';
 
 // A reply that turns something down or pauses. It says nothing about the next piece of work.
@@ -41,4 +41,27 @@ export function rateFollowUp(text, c, { proposal, lastClear, maxLength = 200, mi
   if (proposal) return { tier: proposal.tier, confidence: 0.7, source: 'proposal' };
   if (lastClear) return { tier: lastClear.tier, confidence: 0.65, source: 'last request' };
   return null;
+}
+
+// A Bash command that checks the work: tests, type checks, builds, linters.
+const CHECK = /\b(?:test|tests|jest|vitest|pytest|mocha|playwright|cypress|tsc|typecheck|type-check|build|lint|eslint|cargo (?:test|build|check)|go (?:test|build|vet)|mvn|gradle|make)\b/i;
+
+export const emptyTurn = () => ({ calls: 0, errors: 0, failedChecks: 0 });
+
+/** The turn's counts after one more tool call. */
+export function recordCall(stats, { tool, command, isError }) {
+  const s = { ...(stats ?? emptyTurn()) };
+  s.calls++;
+  if (isError) {
+    s.errors++;
+    if (tool === 'Bash' && CHECK.test(String(command ?? ''))) s.failedChecks++;
+  }
+  return s;
+}
+
+/** Whether the finished turn was a struggle: enough failed calls or failed checks. Interrupted turns never count. */
+export function struggled(stats, policy) {
+  if (!stats || stats.aborted) return false;
+  const t = policy?.mainSession?.struggle ?? {};
+  return stats.errors >= (t.errors ?? 3) || stats.failedChecks >= (t.failedChecks ?? 2);
 }
