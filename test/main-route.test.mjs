@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { classify } from '../src/classify.mjs';
 import { decide, tierOf } from '../src/main-route.mjs';
 import { mainMode, merge } from '../src/policy.mjs';
+import { replaySession, summariseReplay } from '../src/replay.mjs';
 import { emptyTurn, lastParagraph, rateFollowUp, readProposal, recordCall, struggled } from '../src/context.mjs';
 
 const POLICY = JSON.parse(fs.readFileSync(new URL('../policy.json', import.meta.url)));
@@ -255,4 +256,36 @@ test('decide: right after a compaction one smaller prompt moves down, within the
   const onOpus = { baseModel: 'claude-sonnet-5-5', baseTier: 'standard', tier: 'complex', streak: [] };
   r = decide(onOpus, { tier: 'simple', confidence: 0.9 }, { ...facts, baseModel: 'claude-sonnet-5-5', afterCompaction: true });
   assert.equal(r.tier, 'simple', 'routed Opus down to Haiku at a small context');
+});
+
+test('replay: logs written by decide() replay to the same choices', () => {
+  const prompts = [COMPLEX, STANDARD, STANDARD, STANDARD, 'yes', SIMPLE, SIMPLE, SIMPLE];
+  let state = null;
+  const log = prompts.map((p, i) => {
+    const c = classify(p);
+    const r = decide(state, c, { baseModel: 'claude-sonnet-5-5', contextTokens: 1000 * i, policy: POLICY });
+    state = r.state;
+    return { ev: 'main-route', selected: 'claude-sonnet-5-5', model: r.model ?? 'claude-sonnet-5-5', contextTokens: 1000 * i,
+      prompt: { tier: c.tier, confidence: c.confidence } };
+  });
+  const turns = replaySession(log, POLICY);
+  assert.deepEqual(turns.map((t) => t.model), log.map((l) => l.model));
+  assert.equal(summariseReplay([turns]).differ, 0);
+  assert.equal(summariseReplay([turns]).byModel.Opus, 3, 'up, then two turns before three smaller prompts bring it back');
+});
+
+test('replay: settings and signals can be switched off', () => {
+  const e = (tier, confidence, extra = {}) => ({ ev: 'main-route', selected: 'claude-opus-5-5', model: 'claude-opus-5-5', contextTokens: 1000,
+    prompt: { tier, confidence, ...extra } });
+  const log = [e('standard', 0.8), e('standard', 0.65, { followUp: 'last request' }), e('standard', 0.65, { followUp: 'last request' })];
+  assert.equal(replaySession(log, POLICY).at(-1).name, 'Sonnet');
+  assert.equal(replaySession(log, POLICY, { followUps: false }).at(-1).name, 'Opus');
+  const two = { ...POLICY, mainSession: { ...POLICY.mainSession, downAfter: 2 } };
+  assert.equal(replaySession(log, two).at(1).name, 'Sonnet');
+  const old = [e('standard', 0.8), e('simple', 0.3), e('simple', 0.3)];
+  assert.equal(replaySession(old, POLICY).at(-1).name, 'Opus');
+  assert.equal(replaySession(old, POLICY, { estimateFollowUps: true }).at(-1).name, 'Sonnet');
+  const compacted = [e('complex', 0.85), { ...e('standard', 0.8), afterCompaction: true }];
+  assert.equal(replaySession(compacted, POLICY).at(-1).name, 'Sonnet');
+  assert.equal(replaySession(compacted, POLICY, { compaction: false }).at(-1).name, 'Opus');
 });
