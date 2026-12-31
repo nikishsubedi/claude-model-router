@@ -122,7 +122,7 @@ export const register: Register = (on) => {
       } catch { /* no classification: the turn holds its model */ }
     }
     return next(e);
-  });
+  }).catch(($, e, next) => next(e)); // the prompt always goes through as typed
 
   // Count the main conversation's tool calls and failures. Only observes: the call and its
   // result pass through as they are.
@@ -135,7 +135,7 @@ export const register: Register = (on) => {
       } catch { /* not counted */ }
     }
     return r;
-  });
+  }).catch(($, e, next) => next(e)); // never stand between a tool call and its tool
 
   // What Claude offered to do next, so a reply of "yes" can be rated, and how the turn went.
   // Only the rating and the counts are kept.
