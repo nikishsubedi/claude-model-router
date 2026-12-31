@@ -289,3 +289,15 @@ test('replay: settings and signals can be switched off', () => {
   assert.equal(replaySession(compacted, POLICY).at(-1).name, 'Sonnet');
   assert.equal(replaySession(compacted, POLICY, { compaction: false }).at(-1).name, 'Opus');
 });
+
+test('stats: counts short replies rated from context, struggles and moves down after compaction', () => {
+  const r = (extra) => ({ ev: 'main-route', session: 's', selected: 'claude-opus-5-5', model: 'claude-opus-5-5', mode: 'on', reason: 'same tier', ...extra });
+  const m = summariseMain([
+    r({ prompt: { tier: 'standard', confidence: 0.65, followUp: 'last request' } }),
+    r({ prompt: { tier: 'complex', confidence: 0.7, followUp: 'proposal' } }),
+    r({ struggled: true, reason: 'previous turn struggled; up' }),
+    r({ afterCompaction: true, model: 'sonnet', reason: 'down after compaction' }),
+    r({ afterCompaction: true, reason: 'hold: context too large to move down' }),
+  ]);
+  assert.equal(m.followUps, 2); assert.equal(m.struggles, 1); assert.equal(m.compactions, 1);
+});

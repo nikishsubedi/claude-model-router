@@ -42,11 +42,14 @@ export function summarise(entries, prices) {
 export function summariseMain(entries) {
   const rows = new Map();
   const sessions = new Map();
-  let turns = 0, switches = 0, disabled = 0;
+  let turns = 0, switches = 0, disabled = 0, followUps = 0, struggles = 0, compactions = 0;
   for (const e of entries) {
     if (e.ev === 'main-disabled') { disabled++; continue; }
     if (e.ev !== 'main-route') continue;
     turns++;
+    if (e.prompt?.followUp) followUps++;
+    if (e.struggled) struggles++;
+    if (e.afterCompaction && /down after compaction/.test(e.reason ?? '')) compactions++;
     const prev = sessions.get(e.session);
     // A change of selected model (/model, a fallback) is the user's, not the router's.
     if (prev && prev.selected === e.selected && prev.model !== e.model) switches++;
@@ -55,7 +58,7 @@ export function summariseMain(entries) {
     const row = rows.get(key) ?? { route: key, turns: 0 };
     row.turns++; rows.set(key, row);
   }
-  return { rows: [...rows.values()].sort((a, b) => b.turns - a.turns), sessions: sessions.size, turns, switches, disabled };
+  return { rows: [...rows.values()].sort((a, b) => b.turns - a.turns), sessions: sessions.size, turns, switches, disabled, followUps, struggles, compactions };
 }
 
 const readJsonl = (f) => {
@@ -89,6 +92,7 @@ if (process.argv[1]?.endsWith('stats.mjs')) {
     console.log('| Selected -> chosen | Turns |\n|---|---|');
     for (const r of main.rows) console.log(`| ${r.route} | ${r.turns} |`);
     console.log(`\n${main.turns} turn${main.turns === 1 ? "" : "s"} in ${main.sessions} session${main.sessions === 1 ? "" : "s"}. Model changes between turns: ${main.switches}; each one rebuilds the prompt cache.`);
+    console.log(`Short replies rated from context: ${main.followUps}. Turns raised after a struggling turn: ${main.struggles}. Moves down right after a compaction: ${main.compactions}.`);
     if (main.disabled) console.log(`Routing was turned off after a failed request in ${main.disabled} session${main.disabled === 1 ? '' : 's'}.`);
     console.log('"(shadow)" rows are what the router would have picked; those turns ran on the selected model.');
   }

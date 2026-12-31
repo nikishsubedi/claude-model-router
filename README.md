@@ -26,8 +26,8 @@ Claude Code lists what a plugin can do when you install it. For this one:
 
 - **"stats" runs a node command.** Only `node <plugin>/src/stats.mjs`, and only when you type `/model-router:stats`. Claude can't call it on its own.
 - **A hook can rewrite every Agent call.** It sets the subagent's model and adds the escalation note. It never approves anything, so your permission settings still apply.
-- **A hook reads every prompt you send.** It classifies the prompt on your machine. The text is never stored, logged or sent anywhere.
-- **"Hook tool.check (couldn't be checked, so it may approve or rewrite)".** Claude Code's install review doesn't read hooks modules yet, so it shows this for any plugin that has one. It even appears for a module that does nothing. This plugin's module (`hooks/register.ts`) hooks only `prompt.submit` and `turn.step`, and never checks, approves or rewrites a tool call. `claude plugin validate` reads the module and lists exactly what it hooks and calls.
+- **A hook reads every prompt you send.** It classifies the prompt on your machine. The text is never sent anywhere, and it's stored in the local log only if you turn on `logPromptText`.
+- **"Hook tool.check (couldn't be checked, so it may approve or rewrite)".** Claude Code's install review doesn't read hooks modules yet, so it shows this for any plugin that has one. It even appears for a module that does nothing. This plugin's module (`hooks/register.ts`) hooks `prompt.submit`, `turn.step`, `turn.complete`, `session.compact` and `tool.call`. The `tool.call` hook only counts calls and failures in the main conversation: every call and its result pass through unchanged, and it never checks, approves or rewrites one. `claude plugin validate` reads the module and lists exactly what it hooks and calls.
 
 ## Main session
 
@@ -42,7 +42,10 @@ The model you select with `/model` is the baseline. A prompt cache belongs to on
 - It picks once per turn, from the prompt that started it, and never switches during a turn.
 - It moves up straight away when a prompt needs a higher tier than the current one.
 - It moves down only after 3 smaller prompts in a row, to the highest of the three, and only with room to spare: the context must be at least 20,000 tokens under that tier's limit. The limits are 90,000 tokens for Haiku and 120,000 for Sonnet, so it moves down to Haiku below 70,000 and to Sonnet below 100,000. Without that margin it could move down only to be forced back a turn later. If it can't read the context size, it doesn't move down. These limits apply only below the model you selected: after a hard prompt moved it up, 3 smaller prompts bring it back to your model at any context size.
-- An unclear prompt ("yes", "go on") never moves it down. If the router had moved below your model, an unclear prompt brings it back to your model. An unclear prompt doesn't count towards the 3 in a row, and doesn't break the run either.
+- A short reply with no clear action ("yes", "continue", "do it", up to 200 characters) is rated by what it answers. If Claude's last reply ended by offering a next step ("Want me to fix the race condition?"), the reply takes that step's rating. Otherwise it takes the rating of your last clear request. Only the rating is kept, never Claude's text.
+- An unclear prompt that can't be rated that way never moves it down: a reply that turns something down or pauses ("no", "wait", "hmm"), a long unclear prompt, or a "yes" with nothing before it. If the router had moved below your model, such a prompt brings it back to your model. It doesn't count towards the 3 in a row, and doesn't break the run either.
+- After a turn that struggled (3 failed tool calls, or 2 failed test, type-check, build or lint runs), the next turn goes at least one tier up. Interrupted turns and subagents' failures don't count.
+- Right after the conversation is compacted, one smaller prompt is enough to move down: the prompt cache is being rebuilt anyway, so the switch costs nothing extra. The context limits still apply.
 - If the router is on Haiku only because of routing and the context grows past 90,000 tokens, the next turn goes back to your model.
 - When the chosen tier is your model's tier, the request goes out untouched, so a pinned version such as `claude-sonnet-5-5-20261001` is kept.
 - Slash commands, background-task notifications and messages sent into a running turn are not classified. Those turns keep the current model.
@@ -73,7 +76,15 @@ MODEL_ROUTER_MODE=shadow claude
 
 Shadow mode logs what it would have picked and changes nothing. `off` disables it. Either one also covers the main session, whatever `mainSession.mode` says. Run `/model-router:stats` for subagent runs, blocked rate, time and cost by route, and for main-session turns by model and how often the model changed between turns. Subagents the router leaves alone, such as forks (they share the parent's prompt cache, so they stay on its model), appear as `(not routed)` rows.
 
-Subagent routes are logged to `~/.claude/model-router/log.jsonl`, with a hash of each task, not the text. Main-session choices go to `~/.claude/model-router/main/<session-id>.jsonl`: the selected and chosen model, the tier, the classifier's reasons and the context size, never the prompt.
+Subagent routes are logged to `~/.claude/model-router/log.jsonl`, with a hash of each task, not the text. Main-session choices go to `~/.claude/model-router/main/<session-id>.jsonl`: the selected and chosen model, the tier, the classifier's reasons, the context size, and whether a short reply was rated from context, a struggle raised the turn or a compaction allowed a move down. The prompt is logged only if you set `"logPromptText": true`; it stays on your machine.
+
+To see what other settings would have chosen in your own sessions:
+
+```bash
+node <plugin>/src/replay.mjs --down-after=2
+node <plugin>/src/replay.mjs --no-follow-ups --no-struggle --no-compaction
+node <plugin>/src/replay.mjs --estimate-follow-ups   # for sessions logged before 0.3.0: an upper bound
+```
 
 ## Configure
 
@@ -86,10 +97,12 @@ Put only the keys you want to change in `~/.claude/model-router/policy.json`:
 Main-session keys, with their defaults:
 
 ```json
-{ "mainSession": { "mode": "shadow", "downAfter": 3, "downLimits": { "simple": 90000, "standard": 120000 }, "downHeadroom": 20000 } }
+{ "mainSession": {
+    "mode": "shadow", "downAfter": 3, "downLimits": { "simple": 90000, "standard": 120000 }, "downHeadroom": 20000,
+    "followUps": true, "followUpMaxLength": 200, "struggle": { "errors": 3, "failedChecks": 2 }, "logPromptText": false } }
 ```
 
-`downAfter` is how many smaller prompts in a row it takes to move down. `downLimits` is the largest context, in tokens, a tier is used at after moving down. `downHeadroom` is how far under that limit the context must be to move down at all. The Haiku limit also decides when routed Haiku goes back to your model; the headroom doesn't apply to that.
+`downAfter` is how many smaller prompts in a row it takes to move down. `downLimits` is the largest context, in tokens, a tier is used at after moving down. `downHeadroom` is how far under that limit the context must be to move down at all. The Haiku limit also decides when routed Haiku goes back to your model; the headroom doesn't apply to that. `followUps: false` treats every short reply as unclear, as before 0.3.0. `struggle` sets how many failures raise the next turn.
 
 `policy.json` in this folder lists every key. Prices there are Anthropic's list prices as of 29 December 2026.
 
@@ -106,7 +119,7 @@ It is asked only when the rules are unsure, and Sonnet is used if it doesn't ans
 - The rules read English keywords. They will get some tasks wrong. When a route looks wrong, add the task to `test/cases.mjs` and adjust `src/classify.mjs`.
 - The router does not run your build or tests. A subagent that wrongly believes it succeeded will not be escalated.
 - Setting `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` overrides the router.
-- In the main session, the router only sees the prompt that starts a turn. A short reply to a long plan ("ok, do it") is unclear, so the router holds the current model for it.
+- In the main session, the router chooses from the prompt that starts a turn, the end of Claude's last reply and how the last turn went. It doesn't see plan mode, so it can't tell planning from carrying out a plan.
 
 ## Test
 
