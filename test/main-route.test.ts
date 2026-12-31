@@ -37,6 +37,7 @@ function world(on: any, { policy = POLICY, env = {}, ctx = 1000, failModel, logF
     w.files[e.path] = e.text; return { value: undefined };
   });
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }));
+  on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }));
   on('turn.step', async function* (_: unknown, e: { turnId: string; index: number; model: string; agentId?: string }) {
     (e.agentId ? w.agentSent : w.sent).push(e.model);
     if (failModel && e.model === failModel) return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null };
@@ -48,10 +49,11 @@ function world(on: any, { policy = POLICY, env = {}, ctx = 1000, failModel, logF
 
 let turnNo = 0;
 /** A prompt typed at the terminal, then its turn of `steps` requests on the selected model. */
-async function ask($: any, text: string, selected: string, { steps = 1, extra = {} as Record<string, unknown> } = {}) {
+async function ask($: any, text: string, selected: string, { steps = 1, extra = {} as Record<string, unknown>, answer = 'Done.' } = {}) {
   await $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...extra });
   const turnId = `t${++turnNo}`;
   for (let index = 0; index < steps; index++) await step($, { turnId, index, model: selected, messageCount: 1 });
+  await $.turn.complete({ turnId, answer, durationMs: 1, isAborted: false, reason: 'answer' });
   return turnId;
 }
 async function step($: any, e: Record<string, unknown>) {
@@ -75,10 +77,67 @@ test('"yes" after an Opus turn stays on Opus', async ($, on) => {
   expect(w.sent).toEqual(['opus', 'opus']);
 });
 
-test('"yes" after a routed Haiku turn returns to the selected model', async ($, on) => {
+test('"no, wait" after a routed Haiku turn returns to the selected model', async ($, on) => {
   const w = world(on);
-  for (const p of [SIMPLE, SIMPLE, SIMPLE, 'yes']) await ask($, p, 'claude-opus-5-5');
+  for (const p of [SIMPLE, SIMPLE, SIMPLE, 'no, wait']) await ask($, p, 'claude-opus-5-5');
   expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'haiku', 'claude-opus-5-5']);
+});
+
+test('"yes" to a hard step Claude offered moves up', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5', { answer: 'Exported.\n\nWant me to fix the race condition in the payment worker?' });
+  await ask($, 'yes', 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'opus']);
+  expect(w.log()[1].prompt).toMatchObject({ tier: 'complex', confidence: 0.7, followUp: 'proposal' });
+});
+
+test('"yes" to a small step Claude offered counts toward moving down', async ($, on) => {
+  const w = world(on);
+  const bump = { answer: 'Found it.\n\nWant me to bump the version?' };
+  await ask($, SIMPLE, 'claude-opus-5-5', bump);
+  await ask($, 'yes', 'claude-opus-5-5', bump);
+  await ask($, 'yes', 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'haiku']);
+});
+
+test('"continue" with no offer takes the last clear request\'s rating', async ($, on) => {
+  const w = world(on);
+  for (const p of [STANDARD, 'continue', 'continue']) await ask($, p, 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'sonnet']);
+  expect(w.log()[1].prompt).toMatchObject({ tier: 'standard', confidence: 0.65, followUp: 'last request' });
+});
+
+test('"no, wait" neither adds to nor resets the run of smaller prompts', async ($, on) => {
+  const w = world(on);
+  for (const p of [STANDARD, STANDARD, 'no, wait', STANDARD]) await ask($, p, 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'sonnet']);
+});
+
+test('"yes" as the first prompt holds the selected model', async ($, on) => {
+  const w = world(on);
+  await ask($, 'yes', 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5']);
+  expect(w.log()[0].reason).toMatch(/low confidence/);
+});
+
+test('an offer in a subagent\'s answer is ignored', async ($, on) => {
+  const w = world(on);
+  await ask($, STANDARD, 'claude-sonnet-5-5');
+  await $.turn.complete({ turnId: 'sub', agentId: 'a1', answer: 'Want me to fix the race condition?', durationMs: 1, isAborted: false, reason: 'answer' });
+  await ask($, 'yes', 'claude-sonnet-5-5');
+  expect(w.sent).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+});
+
+test('followUps: false keeps short replies unclear', async ($, on) => {
+  const w = world(on, { policy: { ...POLICY, mainSession: { ...POLICY.mainSession, followUps: false } } });
+  for (const p of [STANDARD, 'continue', 'continue', 'continue']) await ask($, p, 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5']);
+});
+
+test('logPromptText: on, the prompt is in the local log', async ($, on) => {
+  const w = world(on, { policy: { ...POLICY, mainSession: { ...POLICY.mainSession, logPromptText: true } } });
+  await ask($, `${COMPLEX} SECRET_WORD`, 'claude-sonnet-5-5');
+  expect(w.log()[0].prompt.text).toBe(`${COMPLEX} SECRET_WORD`);
 });
 
 test('a pinned full model ID goes out unchanged on its own tier', async ($, on) => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { classify } from '../src/classify.mjs';
 import { decide, tierOf } from '../src/main-route.mjs';
 import { mainMode, merge } from '../src/policy.mjs';
+import { lastParagraph, rateFollowUp, readProposal } from '../src/context.mjs';
 
 const POLICY = JSON.parse(fs.readFileSync(new URL('../policy.json', import.meta.url)));
 const SIMPLE = 'Find where VAT is calculated';
@@ -186,4 +187,29 @@ test('/stats prints a main-session section from the per-session logs', () => {
   const out = run();
   assert.match(out, /\| claude-sonnet-5-5 -> opus \| 2 \|/);
   assert.match(out, /2 turns in 1 session\. Model changes between turns: 0/);
+});
+
+test('readProposal rates the step offered in the last paragraph only', () => {
+  assert.deepEqual(readProposal('Done.\n\nWant me to fix the race condition in the payment worker?'), { tier: 'complex', confidence: 0.85 });
+  assert.equal(readProposal('Done.\n\nWant me to bump the version and push?').tier, 'simple');
+  assert.equal(readProposal('Shall I investigate why the totals don\'t reconcile?').tier, 'complex');
+  assert.equal(readProposal('Want me to fix the race condition?\n\nAll tests pass.'), null, 'offer not in the last paragraph');
+  assert.equal(readProposal('Fixed the race condition.'), null, 'no offer');
+  assert.equal(readProposal('Want me to?'), null, 'an unclear offer');
+  assert.equal(readProposal(''), null);
+  assert.equal(lastParagraph('a\n\n  b  \n'), 'b');
+});
+
+test('rateFollowUp: short replies take the offer, else the last clear request', () => {
+  const unclear = classify('yes');
+  const proposal = { tier: 'complex', confidence: 0.85 };
+  const lastClear = { tier: 'standard', confidence: 0.8 };
+  assert.deepEqual(rateFollowUp('yes', unclear, { proposal, lastClear }), { tier: 'complex', confidence: 0.7, source: 'proposal' });
+  assert.deepEqual(rateFollowUp('continue', unclear, { lastClear }), { tier: 'standard', confidence: 0.65, source: 'last request' });
+  assert.equal(rateFollowUp('yes', unclear, {}), null, 'nothing to go on');
+  for (const no of ['no', 'No, wait', 'wait', 'stop', 'hmm', "don't", 'not yet', 'never mind', 'revert that'])
+    assert.equal(rateFollowUp(no, classify(no), { proposal, lastClear }), null, no);
+  assert.equal(rateFollowUp('x'.repeat(201), { confidence: 0.3 }, { lastClear }), null, 'too long');
+  assert.equal(rateFollowUp(STANDARD, classify(STANDARD), { lastClear }), null, 'clear prompts keep their own rating');
+  assert.equal(rateFollowUp('ok', unclear, { lastClear, maxLength: 1 }), null, 'maxLength from policy');
 });

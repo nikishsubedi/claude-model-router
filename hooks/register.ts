@@ -1,13 +1,17 @@
 // Main-session routing. Subagents are routed by the command hook in src/hook.mjs.
 //
-// prompt.submit classifies the prompt (the text is never stored or logged). The first
-// turn.step of the turn decides once, and every step of that turn reuses the choice.
+// prompt.submit classifies the prompt (the text is stored or logged only when
+// mainSession.logPromptText is on). A short reply with no clear action ("yes", "continue")
+// is rated by what it answers: the step Claude offered at the end of its last reply
+// (read at turn.complete), else the last clear request. The first turn.step of the turn
+// decides once, and every step of that turn reuses the choice.
 // Anything that goes wrong leaves the request as it was, on the model the user selected.
 import type { EngineInterface, Register, TurnStepInput } from 'claude-code';
 import { atom, read, update } from 'claude-code';
-import type { Choice, MainState, Pending } from '../types';
+import type { Choice, MainState, Pending, Rating } from '../types';
 import { classify } from '../src/classify.mjs';
 import { decide } from '../src/main-route.mjs';
+import { rateFollowUp, readProposal } from '../src/context.mjs';
 import { mainMode, merge } from '../src/policy.mjs';
 
 const EMPTY: MainState = { route: null, pending: null, turn: null, disabled: false };
@@ -67,7 +71,8 @@ async function choose($: EngineInterface, e: TurnStepInput): Promise<Choice> {
       await log($, dir, {
         ev: 'main-route', turn: e.turnId, mode, selected: e.model, model: r.model ?? e.model, tier: r.tier,
         routed: r.routed, applied: mode === 'on' && r.routed, reason: r.reason, contextTokens: ctx ?? null,
-        prompt: p ? { tier: p.tier, category: p.category, risk: p.risk, confidence: p.confidence, reasons: p.reasons } : null,
+        prompt: p ? { tier: p.tier, category: p.category, risk: p.risk, confidence: p.confidence, reasons: p.reasons,
+          ...(p.followUp ? { followUp: p.followUp } : {}), ...(p.text !== undefined ? { text: p.text } : {}) } : null,
       });
     }
   } finally {
@@ -92,14 +97,39 @@ export const register: Register = (on) => {
       try {
         const skip = e.command !== undefined || e.isMeta === true || e.origin.kind === 'task-notification';
         let pending: Pending | null = null;
+        let lastClear: Rating | null | undefined;
         if (!skip) {
+          const { policy } = await loadPolicy($);
+          const ms = policy.mainSession ?? {};
+          const minConfidence = policy.minConfidence ?? 0.6;
           const c = classify(e.text);
           pending = { tier: c.tier, category: c.category, risk: c.risk, confidence: c.confidence, reasons: c.reasons };
+          if (c.confidence >= minConfidence) lastClear = { tier: c.tier, confidence: c.confidence };
+          else if (ms.followUps !== false) {
+            const s = await read($, MAIN);
+            const f = rateFollowUp(e.text, c, { proposal: s.proposal, lastClear: s.lastClear, maxLength: ms.followUpMaxLength, minConfidence });
+            if (f) pending = { ...pending, tier: f.tier, confidence: f.confidence, followUp: f.source,
+              reasons: [...c.reasons, f.source === 'proposal' ? 'answers the step offered' : 'continues the last request'] };
+          }
+          if (ms.logPromptText === true) pending = { ...pending, text: e.text };
         }
-        await update($, MAIN, (v) => ({ ...v, pending }));
+        await update($, MAIN, (v) => ({ ...v, pending, ...(lastClear ? { lastClear } : {}) }));
       } catch { /* no classification: the turn holds its model */ }
     }
     return next(e);
+  });
+
+  // What Claude offered to do next, so a reply of "yes" can be rated. Only the rating is kept.
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e);
+    if (e.agentId === undefined) {
+      try {
+        const { policy } = await loadPolicy($);
+        const proposal = readProposal(e.answer, { minConfidence: policy.minConfidence ?? 0.6 });
+        await update($, MAIN, (v) => ({ ...v, proposal }));
+      } catch { /* no proposal: a short reply falls back to the last request */ }
+    }
+    return r;
   });
 
   on('turn.step', async function* ($, e, next) {
