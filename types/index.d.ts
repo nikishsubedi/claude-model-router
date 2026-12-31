@@ -33,6 +33,8 @@ export type MainState = {
   lastClear?: Rating | null;
   /** How the last finished turn went: tool calls, failures, failed checks. Read by the next turn's choice. */
   lastTurn?: TurnStats | null;
+  /** The conversation was compacted since the last choice. */
+  compacted?: boolean;
 };
 
 export type TurnStats = { calls: number; errors: number; failedChecks: number; aborted?: boolean };

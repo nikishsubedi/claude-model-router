@@ -24,12 +24,14 @@ export const initialState = (baseModel, baseTier) => ({ baseModel, baseTier, tie
 /**
  * @param {object|null} state     what the previous turn returned, or null
  * @param {{tier:string, confidence:number}|null} c  the turn's classified prompt, or null when none
- * @param {{baseModel:string, contextTokens?:number, policy:object, struggled?:boolean}} facts
+ * @param {{baseModel:string, contextTokens?:number, policy:object, struggled?:boolean, afterCompaction?:boolean}} facts
  *   `struggled`: the previous turn hit repeated errors or failed checks.
+ *   `afterCompaction`: the conversation was compacted since the last turn, so the prompt
+ *   cache is being rebuilt anyway and a move down costs nothing extra.
  * @returns {{state:object|null, tier:string|null, model:string|null, routed:boolean, reason:string}}
  *   `model` is null when the request should go out unchanged, on the selected model.
  */
-export function decide(state, c, { baseModel, contextTokens, policy, struggled = false }) {
+export function decide(state, c, { baseModel, contextTokens, policy, struggled = false, afterCompaction = false }) {
   const ms = policy.mainSession ?? {};
   const limits = ms.downLimits ?? {};
   const downAfter = ms.downAfter ?? 3;
@@ -74,12 +76,17 @@ export function decide(state, c, { baseModel, contextTokens, policy, struggled =
     streak = []; reasons.push('same tier');
   } else {
     streak = [...streak, c.tier].slice(-downAfter);
-    if (streak.length < downAfter) reasons.push(`hold: ${streak.length} of ${downAfter} smaller prompts`);
+    // Right after a compaction the cache is rebuilt anyway: one smaller prompt is enough.
+    const need = afterCompaction ? 1 : downAfter;
+    if (streak.length < need) reasons.push(`hold: ${streak.length} of ${downAfter} smaller prompts`);
     else {
       let target = streak.reduce((a, b) => (rank(b) > rank(a) ? b : a));
       if (rank(tier) > rank(baseTier) && tooBigToMoveDown(target)) target = baseTier;
       if (tooBigToMoveDown(target)) reasons.push('hold: context too large to move down');
-      else { tier = target; streak = []; reasons.push(`down after ${downAfter}`); }
+      else {
+        reasons.push(streak.length < downAfter ? 'down after compaction' : `down after ${downAfter}`);
+        tier = target; streak = [];
+      }
     }
   }
 

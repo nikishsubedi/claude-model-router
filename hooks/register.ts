@@ -4,8 +4,9 @@
 // mainSession.logPromptText is on). A short reply with no clear action ("yes", "continue")
 // is rated by what it answers: the step Claude offered at the end of its last reply
 // (read at turn.complete), else the last clear request. A turn whose tool calls kept
-// failing raises the next turn by a tier. The first turn.step of the turn decides once,
-// and every step of that turn reuses the choice.
+// failing raises the next turn by a tier. Right after a compaction, one smaller prompt is
+// enough to move down. The first turn.step of the turn decides once, and every step of
+// that turn reuses the choice.
 // Anything that goes wrong leaves the request as it was, on the model the user selected.
 import type { EngineInterface, Register, TurnStepInput } from 'claude-code';
 import { atom, read, update } from 'claude-code';
@@ -68,21 +69,22 @@ async function choose($: EngineInterface, e: TurnStepInput): Promise<Choice> {
       let ctx: number | undefined;
       try { ctx = (await $.session.usage()).context.tokens; } catch { /* unknown: never move down */ }
       const hard = struggled(s.lastTurn, policy);
-      const r = decide(s.route, s.pending, { baseModel: e.model, contextTokens: ctx, policy, struggled: hard });
+      const compacted = s.compacted === true;
+      const r = decide(s.route, s.pending, { baseModel: e.model, contextTokens: ctx, policy, struggled: hard, afterCompaction: compacted });
       choice = { mode, model: r.model, tier: r.tier };
       route = r.state;
       const p = s.pending;
       await log($, dir, {
         ev: 'main-route', turn: e.turnId, mode, selected: e.model, model: r.model ?? e.model, tier: r.tier,
         routed: r.routed, applied: mode === 'on' && r.routed, reason: r.reason, contextTokens: ctx ?? null,
-        ...(hard ? { struggled: true } : {}),
+        ...(hard ? { struggled: true } : {}), ...(compacted ? { afterCompaction: true } : {}),
         prompt: p ? { tier: p.tier, category: p.category, risk: p.risk, confidence: p.confidence, reasons: p.reasons,
           ...(p.followUp ? { followUp: p.followUp } : {}), ...(p.text !== undefined ? { text: p.text } : {}) } : null,
       });
     }
   } finally {
     current = { id: e.turnId, choice };
-    await update($, MAIN, (v) => ({ ...v, route, pending: null, lastTurn: null, turn: current }));
+    await update($, MAIN, (v) => ({ ...v, route, pending: null, lastTurn: null, compacted: false, turn: current }));
   }
   return choice;
 }
@@ -136,6 +138,15 @@ export const register: Register = (on) => {
     }
     return r;
   }).catch(($, e, next) => next(e)); // never stand between a tool call and its tool
+
+  // A compaction rebuilds the prompt cache, so the next turn can change model for free.
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e);
+    if (e.agentId === undefined && 'messages' in r) {
+      try { await update($, MAIN, (v) => ({ ...v, compacted: true })); } catch { /* the next turn waits as usual */ }
+    }
+    return r;
+  }).catch(($, e, next) => next(e)); // compaction always goes ahead as it would
 
   // What Claude offered to do next, so a reply of "yes" can be rated, and how the turn went.
   // Only the rating and the counts are kept.

@@ -13,6 +13,7 @@ const POLICY = {
 const SIMPLE = 'Find where VAT is calculated';
 const STANDARD = 'Implement the CSV export';
 const COMPLEX = 'Fix the race condition in reservations';
+const SUMMARY = { role: 'user', text: 'Summary of the conversation so far.', toolUses: [] };
 
 type World = { sent: string[]; agentSent: string[]; notices: string[]; files: Record<string, string>; log: () => any[] };
 type Opts = { policy?: unknown; env?: Record<string, string>; ctx?: number; failModel?: string; logFails?: boolean };
@@ -38,6 +39,7 @@ function world(on: any, { policy = POLICY, env = {}, ctx = 1000, failModel, logF
   });
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }));
   on('turn.complete', (_: unknown, e: { answer: string }) => ({ text: e.answer }));
+  on('session.compact', () => ({ messages: [SUMMARY] }));
   on('tool.call', (_: unknown, e: { tool: string; command?: string }) =>
     /fail/.test(String(e.command)) ? { result: { stdout: '', stderr: 'failed' }, isError: true } : { result: { stdout: 'ok', stderr: '' } });
   on('turn.step', async function* (_: unknown, e: { turnId: string; index: number; model: string; agentId?: string }) {
@@ -246,4 +248,23 @@ test('a struggle counts once, and failures do not carry into the next turn', asy
   await ask($, STANDARD, 'claude-opus-5-5', { commands: ['ls fail-c'] });
   await ask($, STANDARD, 'claude-opus-5-5');
   expect(w.log().some((l) => l.struggled)).toBe(false);
+});
+
+test('right after a compaction one smaller prompt moves down, then the usual rule is back', async ($, on) => {
+  const w = world(on);
+  await ask($, COMPLEX, 'claude-opus-5-5');
+  await $.session.compact({ trigger: 'manual', messages: [SUMMARY] });
+  await ask($, STANDARD, 'claude-opus-5-5');
+  await ask($, COMPLEX, 'claude-opus-5-5');
+  await ask($, STANDARD, 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5', 'sonnet', 'claude-opus-5-5', 'claude-opus-5-5']);
+  expect(w.log()[1]).toMatchObject({ afterCompaction: true, reason: expect.stringMatching(/down after compaction/) });
+});
+
+test('a subagent\'s compaction does not count', async ($, on) => {
+  const w = world(on);
+  await ask($, COMPLEX, 'claude-opus-5-5');
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SUMMARY] });
+  await ask($, STANDARD, 'claude-opus-5-5');
+  expect(w.sent).toEqual(['claude-opus-5-5', 'claude-opus-5-5']);
 });

@@ -240,3 +240,19 @@ test('decide: after a struggle the turn goes at least one tier up, never past th
   r = decide(onHaiku, { tier: 'complex', confidence: 0.85 }, { ...opusBase, struggled: true });
   assert.equal(r.tier, 'complex', 'a harder prompt still wins');
 });
+
+test('decide: right after a compaction one smaller prompt moves down, within the limits', () => {
+  const facts = { baseModel: 'claude-opus-5-5', contextTokens: 20000, policy: POLICY };
+  const std = { tier: 'standard', confidence: 0.8 };
+  let r = decide(null, std, { ...facts, afterCompaction: true });
+  assert.equal(r.model, POLICY.models.standard); assert.match(r.reason, /down after compaction/);
+  r = decide(null, std, facts);
+  assert.equal(r.model, null); assert.match(r.reason, /hold: 1 of 3/);
+  r = decide(null, { tier: 'simple', confidence: 0.3 }, { ...facts, afterCompaction: true });
+  assert.equal(r.model, null, 'low confidence still never moves down');
+  r = decide(null, std, { ...facts, contextTokens: 110000, afterCompaction: true });
+  assert.equal(r.model, null, 'the context limit still applies'); assert.match(r.reason, /too large/);
+  const onOpus = { baseModel: 'claude-sonnet-5-5', baseTier: 'standard', tier: 'complex', streak: [] };
+  r = decide(onOpus, { tier: 'simple', confidence: 0.9 }, { ...facts, baseModel: 'claude-sonnet-5-5', afterCompaction: true });
+  assert.equal(r.tier, 'simple', 'routed Opus down to Haiku at a small context');
+});
