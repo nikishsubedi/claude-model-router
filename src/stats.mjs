@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir, loadPolicy, logFile } from './config.mjs';
+import { priceAll } from './cost.mjs';
 
 export function costOf(u, prices, as) {
   const name = as ?? Object.keys(prices).find((k) => (u.model ?? '').includes(k));
@@ -85,6 +86,14 @@ if (process.argv[1]?.endsWith('stats.mjs')) {
     if (rows.some((r) => !r.routed)) console.log('"(not routed)" rows are agents the router left on their own model: forks share the parent\'s prompt cache, and agents with a set model keep it.');
   }
 
+  const hints = entries.filter((e) => e.ev === 'hint');
+  if (hints.length) {
+    const n = (k) => hints.filter((h) => h.kind === k).length;
+    const low = loadPolicy().models.simple;
+    const routed = entries.filter((e) => e.ev === 'route' && e.mode === 'on' && e.model === low).length;
+    console.log(`\nHints to the main model: ${n('offload')} to hand search and explain work to a ${low} subagent, ${n('escalate')} to hand hard work to a stronger one. Subagent runs sent to ${low}: ${routed}.`);
+  }
+
   const main = summariseMain(mainEntries());
   console.log('\n## Main session\n');
   if (!main.turns) console.log('No main-session turns logged yet.');
@@ -95,5 +104,14 @@ if (process.argv[1]?.endsWith('stats.mjs')) {
     console.log(`Short replies rated from context: ${main.followUps}. Turns raised after a struggling turn: ${main.struggles}. Moves down right after a compaction: ${main.compactions}.`);
     if (main.disabled) console.log(`Routing was turned off after a failed request in ${main.disabled} session${main.disabled === 1 ? '' : 's'}.`);
     console.log('"(shadow)" rows are what the router would have picked; those turns ran on the selected model.');
+    const cost = priceAll(mainEntries(), loadPolicy().pricesPerMTok);
+    if (cost.turns) {
+      const $ = (n) => `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2)}`;
+      console.log('\n### Main-session cost\n\n| Router\'s choice | Turns | Cost | Same tokens on the selected model | Difference |\n|---|---|---|---|---|');
+      for (const r of cost.rows) console.log(`| ${r.route} | ${r.turns} | ${$(r.actual)} | ${$(r.atSelected)} | ${r.route.startsWith('kept') ? '-' : $(r.actual - r.atSelected)} |`);
+      console.log(`\nTotal ${$(cost.total)} over ${cost.turns} turns, at API list prices, from ${cost.found} of ${cost.sessions} session transcripts.`);
+      console.log(`Where the router changed the model: ${$(cost.changeDiff)} against the selected model. Model changes also rebuilt the cache for about ${$(cost.rebuild)} (an estimate, already in the costs above).`);
+      console.log('The "same tokens" column reprices the tokens used; another model would have used a different number of tokens, so the difference is not measured savings.');
+    }
   }
 }

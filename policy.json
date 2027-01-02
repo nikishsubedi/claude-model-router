@@ -22,6 +22,7 @@
 
   "minConfidence": 0.6,
   "hintOnComplexPrompt": true,
+  "hintOffloadSimple": true,
 
   "provider": {
     "type": "none",

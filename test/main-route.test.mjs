@@ -323,3 +323,38 @@ test('decide: two unclear prompts in a row bring a raised session back to the se
   for (let i = 0; i < 4; i++) r = decide(r.state, unclear, { ...base, policy: off });
   assert.equal(r.tier, 'complex');
 });
+
+import { mainMessages, priceSession, summariseCost, priceAll } from '../src/cost.mjs';
+
+test('cost: turns priced from the transcript, against the selected model, with the cache rebuild', () => {
+  const prices = POLICY.pricesPerMTok;
+  const msg = (id, ts, model, u, extra = {}) => JSON.stringify({ type: 'assistant', timestamp: ts, ...extra, message: { id, model, usage: u } });
+  const lines = [
+    msg('a', '2027-01-01T00:00:01Z', 'claude-sonnet-5-5', { input_tokens: 0, output_tokens: 1000, cache_read_input_tokens: 100000 }),
+    msg('b', '2027-01-01T00:00:11Z', 'claude-opus-5-6', { input_tokens: 0, output_tokens: 1000, cache_creation_input_tokens: 100000, cache_creation: { ephemeral_1h_input_tokens: 0 } }),
+    msg('b', '2027-01-01T00:00:12Z', 'claude-opus-5-6', { input_tokens: 0, output_tokens: 1000, cache_creation_input_tokens: 100000, cache_creation: { ephemeral_1h_input_tokens: 0 } }),
+    msg('s', '2027-01-01T00:00:13Z', 'claude-opus-5-6', { input_tokens: 999999, output_tokens: 0 }, { isSidechain: true }),
+    msg('x', '2027-01-01T00:00:14Z', '<synthetic>', { input_tokens: 999999, output_tokens: 0 }),
+  ];
+  const m = mainMessages(lines);
+  assert.equal(m.length, 2, 'one per message id; subagent and synthetic messages left out');
+  const e = (ts, model) => ({ ts, ev: 'main-route', mode: 'on', selected: 'claude-sonnet-5-5', model });
+  const t = priceSession([e('2027-01-01T00:00:00Z', 'claude-sonnet-5-5'), e('2027-01-01T00:00:10Z', 'claude-opus-5-6')], m, prices);
+  assert.equal(t.length, 2);
+  assert.equal(t[0].changed, false); assert.equal(t[1].changed, true);
+  const sonnet = 0.01 + 0.01; // 1000 out at $10 + 100k read at $0.10 per MTok
+  assert.ok(Math.abs(t[0].actual - sonnet) < 1e-9);
+  // Opus: 1000 out at $20 + 100k written at $5. The same tokens on Sonnet: $10 + $2.5 per MTok.
+  assert.ok(Math.abs(t[1].actual - (0.02 + 0.5)) < 1e-9);
+  assert.ok(Math.abs(t[1].atSelected - (0.01 + 0.25)) < 1e-9);
+  assert.ok(Math.abs(t[1].rebuild - 100000 * (5 - 0.2) / 1e6) < 1e-9, 'writes priced over reads');
+  const s = summariseCost(t);
+  assert.equal(s.rows[0].route, 'sonnet -> opus'); assert.equal(s.rows[1].route, 'kept the selected model');
+  assert.ok(Math.abs(s.changeDiff - (0.52 - 0.26)) < 1e-9);
+});
+
+test('cost: a session with no transcript is left out, not guessed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'router-proj-'));
+  const r = priceAll([{ ev: 'main-route', session: 'gone', ts: '2027-01-01T00:00:00Z', mode: 'on', selected: 'claude-sonnet-5-5', model: 'claude-sonnet-5-5' }], POLICY.pricesPerMTok, dir);
+  assert.equal(r.turns, 0); assert.equal(r.sessions, 1); assert.equal(r.found, 0);
+});

@@ -123,3 +123,13 @@ test('cost: haiku long-prompt price, and join from stop to route', () => {
   const [row] = summarise([{ ev: 'route', call: 'c', category: 'read', model: 'haiku', parentModel: 'claude-opus-5-6', mode: 'on' }, { ev: 'start', call: 'c', agentId: 'a' }, { ev: 'stop', agentId: 'a', blocked: false, ms: 1, usage: [u(100000)] }], prices);
   assert.equal(row.atParent.toFixed(2), '0.40');
 });
+test('prompt hint: read-only work is offered to a haiku subagent, once, and not when already on haiku', async () => {
+  const d = setup(); const p = (prompt, model) => run(d, { hook_event_name: 'UserPromptSubmit', session_id: 's', prompt, model });
+  const o = await p('Find where the retry logic is defined and summarise it, read-only', 'claude-sonnet-5-6');
+  assert.match(o.out.additionalContext, /model: "haiku"/);
+  assert.equal((await p('Find where the retry logic is defined and summarise it, read-only', 'claude-haiku-5-5')).out, null);
+  assert.equal((await p('Add an endpoint', 'claude-sonnet-5-6')).out, null);
+  assert.deepEqual(logs(d).map((l) => [l.ev, l.kind]), [['hint', 'offload']]);
+  const off = setup({ hintOffloadSimple: false });
+  assert.equal((await run(off, { hook_event_name: 'UserPromptSubmit', prompt: 'Find where the retry logic is defined, read-only' })).out, null);
+});

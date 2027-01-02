@@ -90,12 +90,24 @@ function subagentStop(i) {
 function userPromptSubmit(i, policy) {
   const p = i.prompt ?? '';
   // Finished background agents arrive here as prompts too.
-  if (policy.mode !== 'on' || !policy.hintOnComplexPrompt || /^\s*[</]/.test(p)) return;
+  if (policy.mode !== 'on' || /^\s*[</]/.test(p)) return;
   const c = classify(p);
-  if (c.tier !== 'complex' || c.confidence < 0.8) return;
-  const top = policy.models.complex;
-  emit({ hookEventName: 'UserPromptSubmit', additionalContext:
-    `Model router: this looks complex (${c.reasons.join('; ')}). If you are running on a smaller model than ${top}, dispatch the hard part (diagnosis or design) to an Agent with model: "${top}" and a self-contained brief, then carry out its conclusion yourself. If you are already on ${top} or higher, ignore this.` });
+  const base = { ev: 'hint', session: i.session_id };
+  if (policy.hintOnComplexPrompt && c.tier === 'complex' && c.confidence >= 0.8) {
+    const top = policy.models.complex;
+    log({ ...base, kind: 'escalate' });
+    return emit({ hookEventName: 'UserPromptSubmit', additionalContext:
+      `Model router: this looks complex (${c.reasons.join('; ')}). If you are running on a smaller model than ${top}, dispatch the hard part (diagnosis or design) to an Agent with model: "${top}" and a self-contained brief, then carry out its conclusion yourself. If you are already on ${top} or higher, ignore this.` });
+  }
+  // Search and explain work read a lot and answer in a few lines. In a subagent it reads in a fresh,
+  // small context on the cheapest model, so the main session neither pays for the reading nor
+  // switches model (which would rebuild its prompt cache).
+  const low = policy.models.simple;
+  if (policy.hintOffloadSimple && c.tier === 'simple' && c.category === 'read' && c.confidence >= 0.8 && !String(i.model ?? '').includes(low)) {
+    log({ ...base, kind: 'offload' });
+    emit({ hookEventName: 'UserPromptSubmit', additionalContext:
+      `Model router: this looks like read-only search or explanation work. If answering means reading several files or searching across the codebase, send it to an Agent with model: "${low}" and a self-contained brief that asks for a short answer, then pass its answer on. If it is a single small lookup you can answer directly, do that instead.` });
+  }
 }
 
 try {
