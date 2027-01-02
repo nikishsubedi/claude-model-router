@@ -13,6 +13,7 @@
     "downAfter": 3,
     "downLimits": { "simple": 90000, "standard": 120000 },
     "downHeadroom": 20000,
+    "unclearAfter": 2,
     "followUps": true,
     "followUpMaxLength": 200,
     "logPromptText": false,

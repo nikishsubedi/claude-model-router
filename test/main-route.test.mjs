@@ -301,3 +301,25 @@ test('stats: counts short replies rated from context, struggles and moves down a
   ]);
   assert.equal(m.followUps, 2); assert.equal(m.struggles, 1); assert.equal(m.compactions, 1);
 });
+
+test('decide: two unclear prompts in a row bring a raised session back to the selected model', () => {
+  const base = { baseModel: 'claude-sonnet-5-5', contextTokens: 50000, policy: POLICY };
+  const unclear = { tier: 'simple', confidence: 0.3 };
+  let r = decide(null, { tier: 'complex', confidence: 0.85 }, base);
+  assert.equal(r.tier, 'complex');
+  r = decide(r.state, unclear, base);
+  assert.equal(r.tier, 'complex'); assert.match(r.reason, /low confidence: hold/);
+  r = decide(r.state, unclear, base);
+  assert.equal(r.tier, 'standard'); assert.equal(r.model, null); assert.match(r.reason, /after 2 unclear/);
+  // A clear prompt in between restarts the count.
+  r = decide(null, { tier: 'complex', confidence: 0.85 }, base);
+  r = decide(r.state, unclear, base);
+  r = decide(r.state, { tier: 'complex', confidence: 0.85 }, base);
+  r = decide(r.state, unclear, base);
+  assert.equal(r.tier, 'complex');
+  // unclearAfter: 0 turns it off.
+  const off = merge(POLICY, { mainSession: { unclearAfter: 0 } });
+  r = decide(null, { tier: 'complex', confidence: 0.85 }, { ...base, policy: off });
+  for (let i = 0; i < 4; i++) r = decide(r.state, unclear, { ...base, policy: off });
+  assert.equal(r.tier, 'complex');
+});

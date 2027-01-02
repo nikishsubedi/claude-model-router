@@ -2,7 +2,7 @@
 // they would have chosen. Uses only what the log holds: each turn's prompt rating, context
 // size and selected model. Prompt text is not needed.
 //
-//   node src/replay.mjs [--down-after=N] [--headroom=N] [--no-follow-ups] [--no-struggle] [--no-compaction]
+//   node src/replay.mjs [--down-after=N] [--headroom=N] [--unclear-after=N] [--no-follow-ups] [--no-struggle] [--no-compaction]
 //                       [--estimate-follow-ups]
 //
 // --estimate-follow-ups: logs written before 0.3.0 don't say which unclear prompts were short
@@ -76,6 +76,7 @@ if (process.argv[1]?.endsWith('replay.mjs')) {
   const base = loadPolicy();
   const changed = merge(base, { mainSession: {
     ...(args['down-after'] ? { downAfter: Number(args['down-after']) } : {}),
+    ...(args['unclear-after'] ? { unclearAfter: Number(args['unclear-after']) } : {}),
     ...(args.headroom ? { downHeadroom: Number(args.headroom) } : {}),
   } });
   const use = { followUps: !args['no-follow-ups'], struggle: !args['no-struggle'], compaction: !args['no-compaction'],

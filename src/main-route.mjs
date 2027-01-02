@@ -19,7 +19,7 @@ export function tierOf(model, models) {
 }
 
 /** State for a session whose selected model is `baseModel`, before any routing. */
-export const initialState = (baseModel, baseTier) => ({ baseModel, baseTier, tier: baseTier, streak: [] });
+export const initialState = (baseModel, baseTier) => ({ baseModel, baseTier, tier: baseTier, streak: [], unclear: 0 });
 
 /**
  * @param {object|null} state     what the previous turn returned, or null
@@ -35,6 +35,7 @@ export function decide(state, c, { baseModel, contextTokens, policy, struggled =
   const ms = policy.mainSession ?? {};
   const limits = ms.downLimits ?? {};
   const downAfter = ms.downAfter ?? 3;
+  const unclearAfter = ms.unclearAfter ?? 2;
   const headroom = ms.downHeadroom ?? 0;
   const ctx = Number.isFinite(contextTokens) ? contextTokens : null;
 
@@ -49,6 +50,7 @@ export function decide(state, c, { baseModel, contextTokens, policy, struggled =
   let s = state && state.baseModel === baseModel && state.baseTier === baseTier ? state : initialState(baseModel, baseTier);
   let tier = s.tier;
   let streak = s.streak ?? [];
+  let unclear = s.unclear ?? 0;
   const reasons = [];
   if (s !== state) reasons.push(state ? 'selected model changed' : 'first turn');
 
@@ -67,10 +69,13 @@ export function decide(state, c, { baseModel, contextTokens, policy, struggled =
 
   if (!c) reasons.push('no prompt to classify');
   else if (c.confidence < (policy.minConfidence ?? 0.6)) {
-    // Unclear: never move down, and neither add to nor reset the streak.
+    // Unclear: never move below the selected model, and neither add to nor reset the streak.
     if (rank(tier) < rank(baseTier)) { tier = baseTier; reasons.push('low confidence: back to selected model'); }
-    else reasons.push('low confidence: hold');
-  } else if (rank(c.tier) > rank(tier)) {
+    else if (rank(tier) > rank(baseTier) && unclearAfter > 0 && ++unclear >= unclearAfter) {
+      // Raised above the selected model and nothing clear has asked for it since: go back.
+      tier = baseTier; streak = []; unclear = 0; reasons.push(`back to selected model after ${unclearAfter} unclear prompts`);
+    } else reasons.push('low confidence: hold');
+  } else if (((unclear = 0), rank(c.tier) > rank(tier))) {
     tier = c.tier; streak = []; reasons.push('up');
   } else if (rank(c.tier) === rank(tier)) {
     streak = []; reasons.push('same tier');
@@ -90,7 +95,7 @@ export function decide(state, c, { baseModel, contextTokens, policy, struggled =
     }
   }
 
-  s = { ...s, tier, streak };
+  s = { ...s, tier, streak, unclear };
   // Compare tiers, never strings: on the selected tier the request goes out untouched,
   // so a pinned version or a [1m] variant is kept.
   const same = tier === baseTier || policy.models[tier] === policy.models[baseTier];
