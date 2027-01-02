@@ -133,3 +133,8 @@ test('prompt hint: read-only work is offered to a haiku subagent, once, and not 
   const off = setup({ hintOffloadSimple: false });
   assert.equal((await run(off, { hook_event_name: 'UserPromptSubmit', prompt: 'Find where the retry logic is defined, read-only' })).out, null);
 });
+test('prompt hint: a prompt wrapped by the IDE still gets its hint; commands and notifications do not', async () => {
+  const d = setup(); const p = (prompt) => run(d, { hook_event_name: 'UserPromptSubmit', session_id: 's', prompt, model: 'claude-sonnet-5-6' });
+  assert.match((await p('<ide_opened_file>The user opened a.ts</ide_opened_file> Fix the race condition in checkout')).out.additionalContext, /opus/);
+  assert.equal((await p('<task-notification>fix the race condition</task-notification>')).out, null);
+});

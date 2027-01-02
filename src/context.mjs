@@ -1,6 +1,6 @@
 // Context for the main session's routing: what a short reply refers to, and how the
 // previous turn went. Pure: text and counts in, ratings out. No text is kept.
-import { classify } from './classify.mjs';
+import { classify, ownWords } from './classify.mjs';
 
 // A reply that turns something down or pauses. It says nothing about the next piece of work.
 const NEGATIVE = /^\W*(?:no\b|nope\b|nah\b|wait\b|stop\b|hold on\b|hm+\b|don'?t\b|do not\b|not yet\b|cancel\b|never ?mind\b|undo\b|revert\b)/i;
@@ -36,7 +36,8 @@ export function readProposal(answer, { minConfidence = 0.6 } = {}) {
  */
 export function rateFollowUp(text, c, { proposal, lastClear, maxLength = 200, minConfidence = 0.6 } = {}) {
   if (!c || c.confidence >= minConfidence) return null;
-  const t = String(text ?? '').trim();
+  // A screenshot sent with no words continues the work in hand, as a "yes" does.
+  const t = ownWords(text) || (/\[Image\b/.test(String(text ?? '')) ? 'image' : '');
   if (!t || t.length > maxLength || NEGATIVE.test(t)) return null;
   if (proposal) return { tier: proposal.tier, confidence: 0.7, source: 'proposal' };
   if (lastClear) return { tier: lastClear.tier, confidence: 0.65, source: 'last request' };

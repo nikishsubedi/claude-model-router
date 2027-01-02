@@ -358,3 +358,22 @@ test('cost: a session with no transcript is left out, not guessed', () => {
   const r = priceAll([{ ev: 'main-route', session: 'gone', ts: '2027-01-01T00:00:00Z', mode: 'on', selected: 'claude-sonnet-5-5', model: 'claude-sonnet-5-5' }], POLICY.pricesPerMTok, dir);
   assert.equal(r.turns, 0); assert.equal(r.sessions, 1); assert.equal(r.found, 0);
 });
+
+import { ownWords } from '../src/classify.mjs';
+
+test('ownWords: wrappers out, a paste kept only when it is the whole prompt', () => {
+  assert.equal(ownWords('[Image: source: /tmp/a.png] this is not nice'), 'this is not nice');
+  assert.equal(ownWords('<ide_opened_file>The user opened x.ts</ide_opened_file> yes do it'), 'yes do it');
+  assert.equal(ownWords('<pasted_content id="a">long review text</pasted_content id="a"> this is what the reviewer said'), 'this is what the reviewer said');
+  assert.equal(ownWords('<pasted_content id="a">Read the README and run phase 1</pasted_content id="a">'), 'Read the README and run phase 1');
+  assert.equal(ownWords('[Image: source: /tmp/a.png]'), '');
+});
+
+test('rateFollowUp: a wrapped short reply or a bare screenshot continues the work', () => {
+  const last = { lastClear: { tier: 'standard', confidence: 0.8 } };
+  const wrapped = '<ide_opened_file>The user opened a.ts</ide_opened_file> continue';
+  assert.equal(rateFollowUp(wrapped, classify(wrapped), last).tier, 'standard');
+  const shot = '[Image: source: /tmp/a.png]';
+  assert.equal(rateFollowUp(shot, classify(shot), last).source, 'last request');
+  assert.equal(rateFollowUp('', classify(''), last), null, 'no prompt at all is not a reply');
+});

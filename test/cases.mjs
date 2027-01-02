@@ -90,4 +90,14 @@ export const regressions = [
   ['simple', 'general-purpose', 'Explain why we use zod instead of joi'],
   ['simple', 'general-purpose', 'Find the bug report template'],
   ['simple', 'general-purpose', 'List every place we debug log the payload'],
+  // "RCA" is a root-cause analysis.
+  ['complex', 'general-purpose', 'Do an RCA on the nightly export: orders are missing from the report'],
+  // Source control on its own is mechanical; next to a real change it is not the task.
+  ['simple', 'general-purpose', 'commit and push and open an MR to main'],
+  ['simple', 'general-purpose', 'sync gitlab'],
+  ['standard', 'general-purpose', 'fix the null check in order.service.ts and push'],
+  ['standard', 'general-purpose', 'undo the previous commit and force push with the same message'],
+  // What the client wraps around a prompt is not the task; a prompt that is only a paste is the paste.
+  ['simple', 'general-purpose', '<ide_opened_file>The user opened the file /src/billing/ledger.ts in the IDE.</ide_opened_file> where is the rounding helper?'],
+  ['complex', 'general-purpose', '<pasted_content id="a1">Find the root cause of invoices being created twice</pasted_content id="a1">'],
 ];

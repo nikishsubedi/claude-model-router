@@ -89,8 +89,9 @@ function subagentStop(i) {
 
 function userPromptSubmit(i, policy) {
   const p = i.prompt ?? '';
-  // Finished background agents arrive here as prompts too.
-  if (policy.mode !== 'on' || /^\s*[</]/.test(p)) return;
+  // Finished background agents arrive here as prompts too, starting with a tag.
+  // Wrapped prompts (an open IDE file, a paste) are still the user's; the classifier reads past the wrapper.
+  if (policy.mode !== 'on' || /^\s*(?:\/|<(?!ide_opened_file>|ide_selection>|pasted_content ))/.test(p)) return;
   const c = classify(p);
   const base = { ev: 'hint', session: i.session_id };
   if (policy.hintOnComplexPrompt && c.tier === 'complex' && c.confidence >= 0.8) {

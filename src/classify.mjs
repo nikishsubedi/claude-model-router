@@ -7,7 +7,7 @@ const ASKS_FOR_JUDGEMENT = /\b(why|should|design (?:a|an|the)|decide|evaluate|re
 export const TIERS = ['simple', 'standard', 'complex'];
 
 const READ_VERBS = /\b(find|locate|list|search|grep|look up|show|read|summari[sz]e|explain|describe|trace|check (?:where|which|if|whether)|identify|where (?:is|are|do|does)|what (?:is|are|does|do)|which files?|how (?:does|do|is|are|many))\b/i;
-const WRITE_VERBS = /\b(implement|add|create|build|write|fix|change|update|modify|edit|refactor|remove|delete|drop|rename|replace|migrate|rewrite|convert|move|split|extract|integrate|upgrade|optimi[sz]e|apply|run|deploy|bump|format|backfill|correct)\b/i;
+const WRITE_VERBS = /\b(implement|add|create|build|write|fix|change|update|modify|edit|refactor|remove|delete|drop|rename|replace|migrate|rewrite|convert|move|split|extract|integrate|upgrade|optimi[sz]e|apply|run|deploy|bump|format|backfill|correct|commit|push|merge|rebase|cherry-pick|sync|install|undo|squash)\b/i;
 // The whole task is read-only: "read-only task", "do not edit any files". Not "add a read-only flag".
 const READ_ONLY = new RegExp([
   String.raw`(?:^|[.;:,(\n]\s*|\bthis is (?:a )?|\b(?:strictly|stay|remain) )read[- ]only\b(?! (?:replica|flag|field|role|user|access|view|property|attribute|mode)s?\b)`,
@@ -40,11 +40,13 @@ const ORDERS_WRITE = new RegExp(`${ORDER}${WRITE_VERBS.source}`, 'im');
 const WRITES_REPORT = /\b(?:write|create|build)(?: up)? (?:a |an |the |your )?(?:\w+ ){0,2}(?:summary|report|list|table|overview|findings)\b/gi;
 
 const MECHANICAL = /\b(typo|spelling|rename|format(?:ting)?|lint|prettier|comment|jsdoc|readme|changelog|docs?(?!\/)|documentation|bump (?:the )?version|unused imports?|log message|copy change)\b/i;
+// Source control on its own is mechanical work. Next to another change ("fix it and push") it is not the task.
+const GIT = /\b(?:commit(?:s|ted)?|push(?:ed)?|merge(?:d)?|rebase|cherry-pick|sync|squash|pull|tag|(?:open|raise|create) (?:an? )?(?:mrs?|prs?|merge requests?|pull requests?)|force[- ]push)\b/gi;
 
 const SYMPTOM = "wrong|incorrect|off by|missing|fail(?:s|ed|ing)?|crash(?:es|ed|ing)?|hang(?:s|ing)?|slow|broken|breaks|empty|duplicated?|twice|stop(?:s|ped)|stuck|tim(?:es|ed|ing) out";
 const DEEP = [
   ['concurrency', /\b(race conditions?|deadlocks?|concurren(?:t(?! index)|cy)|locking|isolation level|double[- ](?:charge|post|submit)\w*)\b/i],
-  ['unknown cause', /\b(root cause|intermittent(?:ly)?|investigate why|why [^.?\n]{0,60}sometimes|flaky|sporadic(?:ally)?|cannot reproduce|can't reproduce|not sure why|(?:no idea|nobody knows|don't know|unclear|figure out|find out) why|drifts?|(?:does|do)(?:n't| not) (?:match|tally|reconcile)|why do(?:es)? [^.?\n]{0,60} not (?:match|tally|reconcile)|memory leak)\b/i],
+  ['unknown cause', /\b(root cause|rca|intermittent(?:ly)?|investigate why|why [^.?\n]{0,60}sometimes|flaky|sporadic(?:ally)?|cannot reproduce|can't reproduce|not sure why|(?:no idea|nobody knows|don't know|unclear|figure out|find out) why|drifts?|(?:does|do)(?:n't| not) (?:match|tally|reconcile)|why do(?:es)? [^.?\n]{0,60} not (?:match|tally|reconcile)|memory leak)\b/i],
   ['unknown cause', new RegExp([
     String.raw`\b(?:find|identify|locate|track down|trace|determine|diagnose|pinpoint) (?:the |a |any |what )?(?:\w+ ){0,2}(?:bugs?(?! (?:reports?|tracker|template|ids?)\b)|causes?|culprit|regression)\b`,
     String.raw`\bwhy\b[^.?\n]{0,80}\b(?:${SYMPTOM})\b`,
@@ -57,15 +59,30 @@ const DEEP = [
   ['security review', /\b(security (?:audit|review|holes?)|threat model|vulnerabilit(?:y|ies)|tenant isolation|cross-tenant|data leaks?)\b/i],
 ];
 
-const RISK = /\b(migrat(?:e|ion|ions|ing)|schema|production|prod|payments?|billing|invoices?|ledger|auth(?:entication|orization)?|permissions?|credentials?|secrets?|encrypt\w*|drop (?:table|column)|delete|truncate|backfill|rollback|deploy|tenants?)\b/i;
+const RISK = /\b(migrat(?:e|ion|ions|ing)|schema|production|prod|payments?|billing|invoices?|ledger|auth(?:entication|orization)?|permissions?|credentials?|secrets?|encrypt\w*|drop (?:table|column)|delete|truncate|backfill|rollback|deploy|tenants?|force[- ]push|reset --hard)\b/i;
 const WIDE = /\b(across (?:the|all|every|multiple|several)|all (?:services|modules|endpoints|repositories|controllers|clients)|every (?:service|module|endpoint|controller|client)|multiple (?:services|modules|files)|multi[- ]module|entire (?:codebase|repo|project|system)|codebase[- ]wide|end[- ]to[- ]end|(?:several|\d+) (?:services|modules))\b/i;
 
 const FILE = /[\w./-]+\.(?:ts|tsx|js|mjs|jsx|py|go|rs|java|kt|rb|php|sql|ya?ml|json|md|css|html|sh|vue|cs)\b/g;
 
+// What the client wraps around a typed prompt: attached images and the file open in the IDE.
+// They say what the prompt is about, not what to do with it.
+const WRAPPERS = [/<(ide_opened_file|ide_selection|system-reminder)>[\s\S]*?<\/\1>/g, /\[Image(?:[: #][^\]]*)?\]/g];
+const PASTED = /<pasted_content id="([\w-]+)">([\s\S]*?)<\/pasted_content id="\1">/g;
+
+/**
+ * The words the user typed themselves: wrappers taken out, and pasted blocks too when the user
+ * wrote something around them. A prompt that is only a paste is the paste.
+ */
+export function ownWords(text) {
+  const t = WRAPPERS.reduce((a, re) => a.replace(re, ' '), String(text || ''));
+  const own = t.replace(PASTED, ' ').replace(/\s+/g, ' ').trim();
+  return own || t.replace(PASTED, '$2').replace(/\s+/g, ' ').trim();
+}
+
 /** @returns {{tier:string, category:string, risk:'low'|'high', confidence:number, reasons:string[]}} */
 export function classify(text, { agentType } = {}) {
   // Quoted code and logs carry words that say nothing about the task itself.
-  const t = String(text || '').replace(/```[\s\S]*?```/g, ' ').slice(0, 6000);
+  const t = ownWords(text).replace(/```[\s\S]*?```/g, ' ').slice(0, 6000);
   const reasons = [];
 
   const asked = t.replace(LIMIT, ' ');
@@ -85,7 +102,9 @@ export function classify(text, { agentType } = {}) {
   const files = new Set(t.match(FILE) || []).size;
   const wide = WIDE.test(asked) || files >= 5;
   const risky = RISK.test(t);
-  const mechanical = MECHANICAL.test(asked);
+  const gitOnly = GIT.test(asked) && !WRITE_VERBS.test(asked.replace(GIT, ' '));
+  GIT.lastIndex = 0;
+  const mechanical = MECHANICAL.test(asked) || gitOnly;
   // Matching a design across many screens repeats one kind of fix, as a mechanical edit does.
   const visual = VISUAL.test(asked);
   const long = t.length > 2500;
